@@ -41,9 +41,16 @@ CREATE TABLE IF NOT EXISTS provider_health (
     total_failures INTEGER DEFAULT 0
 );
 
+CREATE TABLE IF NOT EXISTS api_key_usage (
+    key_prefix TEXT PRIMARY KEY,
+    usage_count INTEGER DEFAULT 0,
+    last_used_at TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_requests_ts ON requests(timestamp);
 CREATE INDEX IF NOT EXISTS idx_requests_provider ON requests(resolved_provider);
 CREATE INDEX IF NOT EXISTS idx_requests_status ON requests(status_code);
+CREATE INDEX IF NOT EXISTS idx_key_usage ON api_key_usage(key_prefix);
 """
 
 
@@ -180,6 +187,10 @@ async def get_provider_stats() -> list[dict[str, Any]]:
         )
         await db.commit()
 
+        # Only return health for providers that still exist in config.yaml.
+        # Deleted providers are kept in the DB for historical logs but
+        # should not appear in the live dashboard.
+        cfg_providers = set(get_config().get("providers", {}).keys())
         cursor = await db.execute(
             """SELECT provider, status, consecutive_failures,
                       last_failure, last_success, quarantined_until,
@@ -187,7 +198,7 @@ async def get_provider_stats() -> list[dict[str, Any]]:
                FROM provider_health"""
         )
         rows = await cursor.fetchall()
-        return [dict(r) for r in rows]
+        return [dict(r) for r in rows if r["provider"] in cfg_providers]
 
 
 async def update_provider_health(provider: str, success: bool, error: str = ""):
@@ -229,6 +240,13 @@ async def update_provider_health(provider: str, success: bool, error: str = ""):
                         THEN datetime('now', '+' || ? || ' seconds') ELSE NULL END""",
                 (provider, now, 1 if _enabled else 0, _threshold, 1 if _enabled else 0, _threshold, _recovery),
             )
+        await db.commit()
+
+
+async def cleanup_provider_health(provider: str):
+    """Remove health rows for a deleted provider."""
+    async with aiosqlite.connect(_DB_PATH) as db:
+        await db.execute("DELETE FROM provider_health WHERE provider = ?", (provider,))
         await db.commit()
 
 
@@ -407,3 +425,29 @@ async def export_logs(days: int = 7) -> list[dict[str, Any]]:
         )
         rows = await cursor.fetchall()
         return [dict(r) for r in rows]
+
+
+async def increment_key_usage(key_prefix: str):
+    """Atomically increment usage count for an API key."""
+    now = datetime.now(timezone.utc).isoformat()
+    async with aiosqlite.connect(_DB_PATH) as db:
+        await db.execute(
+            """INSERT INTO api_key_usage (key_prefix, usage_count, last_used_at)
+               VALUES (?, 1, ?)
+               ON CONFLICT(key_prefix) DO UPDATE SET
+                usage_count=api_key_usage.usage_count+1,
+                last_used_at=excluded.last_used_at""",
+            (key_prefix, now),
+        )
+        await db.commit()
+
+
+async def get_key_usage(key_prefix: str) -> int:
+    """Get persistent usage count for a key."""
+    async with aiosqlite.connect(_DB_PATH) as db:
+        cursor = await db.execute(
+            "SELECT usage_count FROM api_key_usage WHERE key_prefix = ?",
+            (key_prefix,),
+        )
+        row = await cursor.fetchone()
+        return row[0] if row else 0

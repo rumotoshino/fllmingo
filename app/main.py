@@ -85,12 +85,25 @@ async def lifespan(app: FastAPI):
     # Start config watcher
     watcher = asyncio.create_task(watch_config())
     probe = asyncio.create_task(health_probe_loop())
+
+    # Warm the catalog cache once at startup so /v1/models/{id} lookups don't
+    # 404 on bare model names until a human opens the catalog tab in the UI.
+    # We do it as a background task so startup isn't blocked by slow providers.
+    async def _warm_catalog():
+        try:
+            await api_catalog(refresh=True)
+            logger.info("Catalog warmup: %d models cached", len(_catalog_cache.get("data", [])))
+        except Exception as e:
+            logger.warning("Catalog warmup failed: %s", e)
+    catalog_warmup = asyncio.create_task(_warm_catalog())
+
     logger.info("╔══════════════════════════════════════════╗")
     logger.info("║  FLLMingo v1.3.0b6 — [SYSTEM ACTIVE]     ║")
     logger.info("╚══════════════════════════════════════════╝")
     yield
     watcher.cancel()
     probe.cancel()
+    catalog_warmup.cancel()
     await _http_client.aclose()
 
 
@@ -359,6 +372,133 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
         return JSONResponse(content=result)
 
 
+@app.post("/v1/responses")
+async def responses_api(request: Request, _=Depends(verify_auth)):
+    """Proxy OpenAI Responses API requests to /v1/chat/completions.
+
+    GPT-5.x models (and others matching the Responses API pattern) get
+    auto-upgraded by Hermes to hit /v1/responses.  Our upstream providers
+    (harvest-pool-proxy, paid-pool-proxy, OpenRouter, etc.) all use the
+    chat completions format.  This endpoint translates the Responses API
+    payload to chat completions and translates the response back.
+    """
+    body = await request.json()
+
+    # ── Translate Responses → Chat Completions ──────────────────────
+    cc_body: dict = {"model": body.get("model"), "stream": body.get("stream", False)}
+
+    # input → messages
+    raw_input = body.get("input", "")
+    if isinstance(raw_input, str):
+        cc_body["messages"] = [{"role": "user", "content": raw_input}]
+    elif isinstance(raw_input, list):
+        cc_body["messages"] = []
+        for item in raw_input:
+            if isinstance(item, str):
+                cc_body["messages"].append({"role": "user", "content": item})
+            elif isinstance(item, dict):
+                role = item.get("role", "user")
+                if role == "user":
+                    content = item.get("content", "")
+                    if isinstance(content, list):
+                        content = " ".join(p.get("text", "") for p in content if isinstance(p, dict))
+                    cc_body["messages"].append({"role": "user", "content": content})
+                elif role == "assistant":
+                    cc_body["messages"].append({"role": "assistant", "content": item.get("content", "")})
+                elif role == "system":
+                    cc_body["messages"].append({"role": "system", "content": item.get("content", "")})
+
+    # tools → chat-completions shape
+    if "tools" in body and body["tools"]:
+        cc_tools = []
+        for t in body["tools"]:
+            if t.get("type") == "function":
+                cc_tools.append({
+                    "type": "function",
+                    "function": {
+                        "name": t.get("name", ""),
+                        "description": t.get("description", ""),
+                        "parameters": t.get("parameters", {}),
+                    }
+                })
+        if cc_tools:
+            cc_body["tools"] = cc_tools
+
+    # tool_choice
+    if "tool_choice" in body:
+        cc_body["tool_choice"] = body["tool_choice"]
+
+    # max_output_tokens → max_tokens
+    if "max_output_tokens" in body:
+        cc_body["max_tokens"] = body["max_output_tokens"]
+    elif "max_tokens" in body:
+        cc_body["max_tokens"] = body["max_tokens"]
+
+    for k in ("temperature", "top_p", "stop"):
+        if k in body:
+            cc_body[k] = body[k]
+
+    is_stream = cc_body.get("stream", False)
+
+    if is_stream:
+        async def stream_generator():
+            async for event_type, data in route_request(cc_body, _http_client):
+                await _broadcast_ws(event_type, data)
+                if event_type == "chunk":
+                    # Translate chat-completion chunk to Responses chunk shape
+                    # (minimal: just forward as-is since Hermes can handle both)
+                    yield data
+                elif event_type == "done":
+                    yield "data: [DONE]\n\n"
+                elif event_type == "error":
+                    yield f"data: {json.dumps({'error': data})}\n\n"
+
+        return StreamingResponse(
+            stream_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+    else:
+        final_data = None
+        async for event_type, data in route_request(cc_body, _http_client):
+            await _broadcast_ws(event_type, data)
+            if event_type == "response":
+                final_data = data
+            elif event_type == "error":
+                raise HTTPException(data.get("code", 502), data.get("message", "Unknown error"))
+
+        # Translate chat-completion response to Responses API shape
+        if final_data:
+            choices = final_data.get("choices", [])
+            if choices:
+                msg = choices[0].get("message", {})
+                output = []
+                if msg.get("content"):
+                    output.append({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": msg["content"]}]})
+                if msg.get("tool_calls"):
+                    for tc in msg["tool_calls"]:
+                        fn = tc.get("function", {})
+                        output.append({
+                            "type": "function_call",
+                            "id": tc.get("id", ""),
+                            "name": fn.get("name", ""),
+                            "arguments": fn.get("arguments", "{}"),
+                        })
+                final_data = {
+                    "id": final_data.get("id", ""),
+                    "object": "response",
+                    "model": final_data.get("model", ""),
+                    "output": output,
+                    "status": "completed",
+                    "usage": final_data.get("usage", {}),
+                }
+
+        return JSONResponse(content=final_data)
+
+
 @app.get("/v1/models")
 async def list_models(_=Depends(verify_auth)):
     """Return available models (OpenAI-compatible).
@@ -373,6 +513,14 @@ async def list_models(_=Depends(verify_auth)):
     cfg = get_config()
     models_list = []
     seen_ids = set()
+
+    # Lazy catalog warm — see get_model() for rationale.
+    import time as _time
+    if not _catalog_cache["data"] or (_time.time() - _catalog_cache["ts"]) > 300:
+        try:
+            await api_catalog(refresh=True)
+        except Exception as e:
+            logger.warning("Lazy catalog refresh failed in list_models: %s", e)
 
     # 1. Direct aliases — first-class published models
     aliases = cfg.get("routing", {}).get("aliases", {}) or {}
@@ -427,6 +575,99 @@ async def list_models(_=Depends(verify_auth)):
             })
 
     return {"object": "list", "data": models_list}
+
+
+@app.get("/v1/models/{model_id:path}")
+async def get_model(model_id: str, _=Depends(verify_auth)):
+    """OpenAI-compatible single-model lookup.
+
+    Hermes (and other OpenAI SDK clients) call this for capability discovery
+    before opening a chat. Without it, the client retries and floods the log
+    with 404s. We resolve the id the same way /v1/chat/completions does:
+      - Direct aliases first
+      - Tier names
+      - Passthrough catalog (provider/model and bare ids)
+      - Any namespaced id that resolves through the router
+    """
+    cfg = get_config()
+
+    # If the catalog cache is empty/stale, warm it once before resolving.
+    # Without this, lookups for bare model ids (e.g. 'glm-5.2') 404 until a
+    # human opens the dashboard catalog tab and triggers a refresh.
+    import time as _time
+    if not _catalog_cache["data"] or (_time.time() - _catalog_cache["ts"]) > 300:
+        try:
+            await api_catalog(refresh=True)
+        except Exception as e:
+            logger.warning("Lazy catalog refresh failed in get_model: %s", e)
+
+    # 1. Direct aliases
+    aliases = cfg.get("routing", {}).get("aliases", {}) or {}
+    if model_id in aliases:
+        a = aliases[model_id]
+        return {
+            "id": model_id, "object": "model",
+            "owned_by": a.get("owned_by", "fllmingo"),
+            "fllmingo_direct": True,
+            "fllmingo_target": f"{a.get('provider', '')}/{a.get('model', '')}",
+        }
+
+    # 2. Tier names
+    if model_id in cfg.get("tiers", {}):
+        return {
+            "id": model_id, "object": "model",
+            "owned_by": "fllmingo", "fllmingo_tier": True,
+        }
+
+    # 3. Passthrough catalog — allowlist-filtered
+    if _catalog_cache["data"]:
+        from .config import get_passthrough_config
+        pt = get_passthrough_config()
+        allowed = set(pt["providers"]) if pt["enabled"] else set()
+        for m in _catalog_cache["data"]:
+            if m["id"] == model_id and m["provider"] in allowed:
+                return {
+                    "id": m["id"], "object": "model",
+                    "owned_by": m.get("owned_by", m["provider"]),
+                    "fllmingo_passthrough": True,
+                    "fllmingo_provider": m["provider"],
+                }
+
+    # 4. Namespaced id like "provider/model" — accept if the provider exists
+    if "/" in model_id:
+        prov_name = model_id.split("/", 1)[0]
+        if prov_name in cfg.get("providers", {}):
+            return {
+                "id": model_id, "object": "model",
+                "owned_by": prov_name, "fllmingo_passthrough": True,
+                "fllmingo_provider": prov_name,
+            }
+
+    # 5. Loose catalog lookup (any provider) — chat path can route these via
+    #    catalog even when the provider isn't in the strict passthrough allowlist.
+    #    /v1/models/{id} is informational, not security-critical, so we mirror
+    #    whatever the chat router would actually accept.
+    if _catalog_cache["data"]:
+        for m in _catalog_cache["data"]:
+            if m["id"] == model_id:
+                return {
+                    "id": m["id"], "object": "model",
+                    "owned_by": m.get("owned_by", m["provider"]),
+                    "fllmingo_passthrough": True,
+                    "fllmingo_provider": m["provider"],
+                }
+
+    # 6. Static provider model maps (cold-start path: providers with `models: {...}` or `*`)
+    for prov_name, prov_cfg in cfg.get("providers", {}).items():
+        models = prov_cfg.get("models", {}) or {}
+        if model_id in models or "*" in models:
+            return {
+                "id": model_id, "object": "model",
+                "owned_by": prov_name, "fllmingo_passthrough": True,
+                "fllmingo_provider": prov_name,
+            }
+
+    raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found")
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -577,8 +818,11 @@ async def api_create_provider(provider_name: str, request: Request):
     if body.get("key_env"):
         new_provider["key_env"] = body["key_env"]
     elif body.get("key"):
-        # Store in .env file and reference by env var
-        env_var = f"{provider_name.upper()}_API_KEY"
+        # Store in .env file and reference by env var.
+        # Sanitize: replace hyphens and spaces with underscores —
+        # python-dotenv silently drops keys containing spaces or hyphens.
+        safe_name = provider_name.replace("-", "_").replace(" ", "_")
+        env_var = f"{safe_name.upper()}_API_KEY"
         _append_env_var(env_var, body["key"])
         new_provider["key_env"] = env_var
 
@@ -625,7 +869,8 @@ async def api_update_provider(provider_name: str, request: Request):
 
     # Handle key update
     if body.get("key"):
-        env_var = prov.get("key_env", f"{new_name.upper()}_API_KEY")
+        safe_name = new_name.replace("-", "_").replace(" ", "_")
+        env_var = prov.get("key_env", f"{safe_name.upper()}_API_KEY")
         _append_env_var(env_var, body["key"])
         prov["key_env"] = env_var
 
@@ -651,6 +896,9 @@ async def api_delete_provider(provider_name: str):
                 tier_refs.append(f"{tier_name}:{m['model']}")
 
     del providers[provider_name]
+
+    # Clean up health rows so the dashboard doesn't show stale entries
+    await db.cleanup_provider_health(provider_name)
 
     # Remove from tiers too
     for tier_cfg in cfg.get("tiers", {}).values():
@@ -1158,6 +1406,10 @@ def verify_api_key(request: Request) -> bool:
     now = datetime.now(timezone.utc)
     for k in keys:
         if not k.get("is_active", True):
+            continue
+        # Prefix filter: skip PBKDF2 if the token doesn't start with the stored prefix
+        prefix = k.get("key_prefix", "")
+        if prefix and not token.startswith(prefix):
             continue
         if not _verify_key_hash(token, k.get("key_hash", "")):
             continue

@@ -373,9 +373,9 @@ async def route_request(
                     await db.update_provider_health(prov_name, success=True)
                     latency_ms2 = int((time.monotonic() - start_time) * 1000)
                     if is_stream and isinstance(response2, httpx.Response):
-                        async for line in response2.aiter_lines():
-                            if line.strip():
-                                yield ("chunk", line + "\n\n")
+                        async for raw in response2.aiter_bytes():
+                            if raw:
+                                yield ("chunk", raw.decode("utf-8", errors="replace"))
                     elif isinstance(response2, httpx.Response):
                         yield ("response", response2.json())
 
