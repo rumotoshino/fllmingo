@@ -1062,7 +1062,7 @@ async function editProvider(name) {
 
     document.getElementById('providerModalTitle').textContent = `EDIT: ${name}`;
     document.getElementById('provName').value = name;
-    document.getElementById('provName').disabled = true;
+    document.getElementById('provName').disabled = false;
     document.getElementById('provEndpoint').value = p.endpoint;
     document.getElementById('provKey').value = '';
     document.getElementById('provKey').placeholder = p.key_masked || 'enter new key to update...';
@@ -1088,7 +1088,7 @@ async function saveProvider() {
     if (!name) return alert('Provider name is required');
     if (!endpoint) return alert('Endpoint URL is required');
 
-    const body = { endpoint, type, timeout, max_retries: retries };
+    const body = { name, endpoint, type, timeout, max_retries: retries };
     if (key) body.key = key;
 
     try {
@@ -1160,7 +1160,7 @@ async function loadTiers() {
           card.dataset.tierName = name;
           card.innerHTML = `
             <div class="tier-header">
-              <span>${name.toUpperCase()}${aliasStr}</span>
+              <span class="tier-name-editable" data-tier="${name}" title="Click to rename">${escapeHtml(name).toUpperCase()}</span>${aliasStr}
               <span>
                 <button class="term-btn-sm" data-add="${name}">[+ MODEL]</button>
                 <button class="term-btn-sm text-red" data-delete="${name}">[DELETE]</button>
@@ -1189,6 +1189,9 @@ function initTierDelegation() {
   if (deleteBtn) { deleteTier(deleteBtn.dataset.delete); return; }
   const removeBtn = e.target.closest('button.remove-btn');
   if (removeBtn) { await removeModelFromTier(removeBtn.dataset.tier, parseInt(removeBtn.dataset.index, 10)); return; }
+  // Tier rename: click on tier name span -> inline edit
+  const nameSpan = e.target.closest('.tier-name-editable');
+  if (nameSpan) { startTierRename(nameSpan); return; }
  };
  c._clickHandler = clickHandler;
  c.addEventListener('click', clickHandler);
@@ -1333,6 +1336,39 @@ async function deleteTier(name) {
         await api(`/api/tiers/${name}`, { method: 'DELETE' });
         loadTiers();
     } catch (e) { alert(`Failed: ${e.message}`); }
+}
+
+// ─── Tier rename (inline edit) ───
+function startTierRename(nameSpan) {
+    const oldName = nameSpan.dataset.tier;
+    const currentText = nameSpan.textContent;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = oldName;
+    input.className = 'term-input tier-rename-input';
+    input.style.cssText = 'font-weight:bold;font-size:inherit;min-width:120px;padding:2px 6px;';
+    nameSpan.replaceWith(input);
+    input.focus();
+    input.select();
+
+    const finish = async () => {
+        const newName = input.value.trim().toLowerCase();
+        input.replaceWith(nameSpan);
+        if (!newName || newName === oldName) return;
+        try {
+            await api(`/api/tiers/${encodeURIComponent(oldName)}`, {
+                method: 'PUT',
+                body: JSON.stringify({ name: newName }),
+            });
+            loadTiers();
+        } catch (e) { alert(`Rename failed: ${e.message}`); }
+    };
+
+    input.addEventListener('blur', finish);
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') { e.preventDefault(); input.blur(); }
+        if (e.key === 'Escape') { input.value = oldName; input.blur(); }
+    });
 }
 
 async function removeModelFromTier(tierName, index) {
