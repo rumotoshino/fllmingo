@@ -17,6 +17,33 @@ from .sanitizer import sanitize_for_model, auto_strip_on_400
 
 logger = logging.getLogger("llm-router.engine")
 
+# ── Budget enforcement cache ─────────────────────────────────
+_budget_cache: dict = {"cost": 0.0, "ts": 0.0}
+
+async def _check_budget() -> tuple[bool, float, float]:
+    """Check if daily budget is exceeded. Returns (exceeded, used, limit).
+    
+    Caches the daily cost for 30 seconds to avoid a DB hit on every request.
+    """
+    import time as _time
+    cfg = get_config()
+    budget = cfg.get("budget", {})
+    if not budget.get("enabled") or not budget.get("auto_pause"):
+        return False, 0.0, 0.0
+    daily_limit = float(budget.get("daily_limit", 0))
+    if daily_limit <= 0:
+        return False, 0.0, 0.0
+    now = _time.monotonic()
+    if now - _budget_cache["ts"] > 30:
+        try:
+            stats = await db.get_daily_stats()
+            _budget_cache["cost"] = stats.get("total_cost", 0)
+            _budget_cache["ts"] = now
+        except Exception:
+            pass  # Don't block traffic if DB read fails
+    used = _budget_cache["cost"]
+    return used >= daily_limit, used, daily_limit
+
 
 async def _forward_to_provider(
     client: httpx.AsyncClient,
@@ -127,6 +154,15 @@ async def route_request(
     incoming_model = incoming_payload.get("model", "")
     is_stream = incoming_payload.get("stream", False)
     start_time = time.monotonic()
+
+    # ── Budget enforcement ──────────────────────────────────────
+    exceeded, used, limit = await _check_budget()
+    if exceeded:
+        yield ("error", {
+            "code": 429,
+            "message": f"Daily budget exceeded: ${used:.2f}/${limit:.2f}. Auto-paused until midnight UTC.",
+        })
+        return
 
     # ── Resolve: direct alias FIRST (highest priority) ───────────
     direct = resolve_direct_alias(incoming_model)
@@ -300,7 +336,16 @@ async def route_request(
                 })
             elif isinstance(response, httpx.Response):
                 # Non-streaming JSON response
-                data = response.json()
+                try:
+                    data = response.json()
+                except (json.JSONDecodeError, ValueError):
+                    data = {
+                        "choices": [{
+                            "message": {"content": "[non-JSON response from provider]"},
+                            "finish_reason": "stop",
+                        }],
+                        "usage": {},
+                    }
                 usage = data.get("usage", {})
                 prompt_tokens = usage.get("prompt_tokens", 0)
                 completion_tokens = usage.get("completion_tokens", 0)

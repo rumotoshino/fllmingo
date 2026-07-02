@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -48,7 +49,7 @@ def get_auth_token() -> str | None:
     return cfg.get("server", {}).get("auth_token")
 
 
-def verify_auth(request: Request):
+async def verify_auth(request: Request):
     """Dependency: validate Bearer token for /v1/ endpoints.
 
     Checks in order:
@@ -63,7 +64,7 @@ def verify_auth(request: Request):
             return
 
     # Second: check API keys
-    if verify_api_key(request):
+    if await verify_api_key(request):
         return
 
     # If neither is configured, allow (open mode)
@@ -85,6 +86,7 @@ async def lifespan(app: FastAPI):
     # Start config watcher
     watcher = asyncio.create_task(watch_config())
     probe = asyncio.create_task(health_probe_loop())
+    rate_sweeper = asyncio.create_task(_rate_bucket_sweeper())
 
     # Warm the catalog cache once at startup so /v1/models/{id} lookups don't
     # 404 on bare model names until a human opens the catalog tab in the UI.
@@ -103,6 +105,7 @@ async def lifespan(app: FastAPI):
     yield
     watcher.cancel()
     probe.cancel()
+    rate_sweeper.cancel()
     catalog_warmup.cancel()
     await _http_client.aclose()
 
@@ -178,6 +181,19 @@ async def rate_limit_middleware(request: Request, call_next):
         )
     bucket.append(now)
     return await call_next(request)
+
+
+async def _rate_bucket_sweeper():
+    """Periodically purge stale rate-limit buckets to prevent unbounded memory growth."""
+    while True:
+        await asyncio.sleep(300)  # every 5 minutes
+        now = _time.monotonic()
+        stale = [
+            k for k, b in _rate_buckets.items()
+            if not b or b[-1] < now - 600  # no activity in 10 minutes
+        ]
+        for k in stale:
+            del _rate_buckets[k]
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -483,7 +499,7 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
                         fn = tc.get("function", {})
                         output.append({
                             "type": "function_call",
-                            "id": tc.get("id", ""),
+                            "id": tc.get("id") or f"fc_{uuid.uuid4().hex[:24]}",
                             "name": fn.get("name", ""),
                             "arguments": fn.get("arguments", "{}"),
                         })
@@ -1109,7 +1125,11 @@ def _save_config_yaml(cfg: dict):
     save_cfg = json.loads(json.dumps(cfg))
     for prov in save_cfg.get("providers", {}).values():
         prov.pop("key", None)
-    save_cfg.get("server", {}).pop("auth_token", None)
+    server_cfg = save_cfg.get("server", {})
+    if server_cfg.get("auth_token_env"):
+        # Token is sourced from .env via auth_token_env — safe to strip, it'll re-resolve
+        server_cfg.pop("auth_token", None)
+    # If no auth_token_env, keep auth_token in YAML so it isn't lost on save
     _config_path.write_text(yaml.dump(save_cfg, default_flow_style=False, sort_keys=False), encoding="utf-8")
     _reload()
 
@@ -1388,7 +1408,7 @@ async def api_renew_key(key_id: int):
     return {"status": "ok", "key": raw_key, "id": key_id}
 
 
-def verify_api_key(request: Request) -> bool:
+async def verify_api_key(request: Request) -> bool:
     """Check if the request has a valid API key in Authorization header.
 
     Returns True if the key is valid OR if no keys are configured (open mode).
@@ -1429,6 +1449,13 @@ def verify_api_key(request: Request) -> bool:
         # Update usage
         k["usage_count"] = k.get("usage_count", 0) + 1
         k["last_used_at"] = now.isoformat()
+        # Persist usage to DB (fire-and-forget, don't block auth on DB write)
+        try:
+            prefix = k.get("key_prefix", "")
+            if prefix:
+                asyncio.create_task(db.increment_key_usage(prefix))
+        except Exception:
+            pass  # Never block auth on DB issues
         return True
     return False
 
