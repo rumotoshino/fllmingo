@@ -15,6 +15,7 @@ from typing import Any
 import httpx
 import uvicorn
 from fastapi import FastAPI, Request, HTTPException, Depends, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     StreamingResponse,
     JSONResponse,
@@ -111,6 +112,14 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="FLLMingo", version="1.3.0b6", lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],  # Permissive — FLLMingo is self-hosted/local
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.middleware("http")
@@ -955,7 +964,8 @@ def _append_env_var(key: str, value: str):
 #  Model Catalog — fetch all available models from providers
 # ═══════════════════════════════════════════════════════════════════
 
-_catalog_cache: dict = {"data": [], "ts": 0}
+# Catalog cache lives in app/state.py so engine.py can import it without a circular import.
+from .state import catalog_cache as _catalog_cache
 
 @app.get("/api/catalog")
 async def api_catalog(
@@ -1132,6 +1142,8 @@ def _save_config_yaml(cfg: dict):
     # If no auth_token_env, keep auth_token in YAML so it isn't lost on save
     _config_path.write_text(yaml.dump(save_cfg, default_flow_style=False, sort_keys=False), encoding="utf-8")
     _reload()
+    # Invalidate catalog cache so next /v1/models or /api/catalog call refreshes
+    _catalog_cache["ts"] = 0
 
 
 @app.get("/api/tiers")
@@ -1465,7 +1477,7 @@ async def verify_api_key(request: Request) -> bool:
 # ═══════════════════════════════════════════════════════════════════
 
 # Known weak/default tokens that trigger first-time password change
-_DEFAULT_TOKENS = {"llm-ro...2026", "changeme", "admin", "password", ""}
+_DEFAULT_TOKENS = {"changeme", "admin", "password", ""}
 
 
 @app.get("/api/auth/status")
@@ -1917,16 +1929,20 @@ async def websocket_endpoint(ws: WebSocket):
 
 
 async def _broadcast_ws(event_type: str, data: Any):
-    """Broadcast an event to all WebSocket subscribers."""
+    """Broadcast an event to all WebSocket subscribers concurrently."""
     if not _ws_subscribers:
         return
     msg = json.dumps({"type": event_type, "data": data}, default=str)
-    dead = set()
-    for ws in _ws_subscribers:
+
+    async def safe_send(ws: WebSocket):
         try:
-            await ws.send_text(msg)
+            await asyncio.wait_for(ws.send_text(msg), timeout=2.0)
+            return None
         except Exception:
-            dead.add(ws)
+            return ws
+
+    results = await asyncio.gather(*[safe_send(ws) for ws in _ws_subscribers])
+    dead = {ws for ws in results if ws is not None}
     _ws_subscribers.difference_update(dead) if dead else None
 
 

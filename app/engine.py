@@ -202,7 +202,7 @@ async def route_request(
 
             # 1. Try live catalog cache (has all models the provider actually serves)
             #    Imported lazily to avoid circular import with main.py
-            from .main import _catalog_cache
+            from .state import catalog_cache as _catalog_cache
             catalog = _catalog_cache.get("data", [])
             for m in catalog:
                 if m["id"] == incoming_model and m["provider"] in allowed:
