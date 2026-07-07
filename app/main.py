@@ -27,6 +27,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import load_config, get_config, watch_config
 from . import database as db
 from .engine import route_request
+from . import anthropic as _anthropic
 
 logging.basicConfig(
     level=logging.INFO,
@@ -533,6 +534,76 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
                 }
 
         return JSONResponse(content=final_data)
+
+
+@app.post("/v1/messages")
+async def anthropic_messages(request: Request, _=Depends(verify_auth)):
+    """Anthropic Messages-compatible endpoint.
+
+    Accepts Anthropic-style payloads, translates them to chat-completions,
+    runs them through the same route_request pipeline as /v1/chat/completions,
+    then translates the response back into Anthropic shape (streaming + non).
+    """
+    if _http_client is None:
+        raise HTTPException(503, "Server not ready")
+
+    body = await request.json()
+
+    # ── Translate Anthropic → Chat Completions ─────────────────────
+    try:
+        cc_body = _anthropic.translate_request(body)
+    except Exception as e:
+        raise HTTPException(400, f"Invalid Anthropic request: {e}")
+
+    is_stream = bool(cc_body.get("stream", False))
+    requested_model = body.get("model", "")
+
+    if is_stream:
+        async def stream_generator():
+            async for event_type, data in route_request(cc_body, _http_client):
+                await _broadcast_ws(event_type, data)
+                if event_type == "chunk":
+                    # `data` is the raw SSE text the engine yielded
+                    for ev in _anthropic.translate_stream_chunk(data):
+                        yield ev + "\n\n"
+                elif event_type == "done":
+                    # Emit the canonical Anthropic message_stop then close.
+                    yield "data: " + json.dumps({
+                        "type": "message_stop",
+                        "amazon-bedrock-invocationMetrics": {},
+                    }) + "\n\n"
+                elif event_type == "error":
+                    yield "data: " + json.dumps({
+                        "type": "error",
+                        "error": {
+                            "type": "api_error",
+                            "message": data.get("message", "Unknown error"),
+                        },
+                    }) + "\n\n"
+
+        return StreamingResponse(
+            stream_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    # ── Non-streaming ─────────────────────────────────────────────
+    final_data = None
+    async for event_type, data in route_request(cc_body, _http_client):
+        await _broadcast_ws(event_type, data)
+        if event_type == "response":
+            final_data = data
+        elif event_type == "error":
+            raise HTTPException(data.get("code", 502), data.get("message", "Unknown error"))
+
+    if not final_data:
+        raise HTTPException(502, "No response from upstream")
+
+    out = _anthropic.translate_response(final_data, model=requested_model)
+    return JSONResponse(content=out)
 
 
 @app.get("/v1/models")
