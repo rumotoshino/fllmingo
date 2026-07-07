@@ -47,7 +47,18 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 def get_auth_token() -> str | None:
     """Return the configured auth token (or None = no auth)."""
     cfg = get_config()
-    return cfg.get("server", {}).get("auth_token")
+    server = cfg.get("server", {}) or {}
+    # Prefer the resolved auth_token; fall back to resolving auth_token_env
+    token = server.get("auth_token")
+    if token:
+        return token
+    env_name = server.get("auth_token_env")
+    if env_name:
+        import os as _os
+        env_val = _os.getenv(env_name)
+        if env_val:
+            return env_val
+    return None
 
 
 async def verify_auth(request: Request):
@@ -579,7 +590,11 @@ async def list_models(_=Depends(verify_auth)):
             "fllmingo_tier": True,
         })
 
-    # 3. Passthrough models — full catalog of allowlisted providers
+    # 3. Passthrough models — full catalog of allowlisted providers.
+    #    Expose namespaced "provider/model" ids so callers can disambiguate
+    #    models that share a name across providers (e.g. glm-5.2 served by both
+    #    harvest_pool and paid_pool). The `fllmingo_provider` field preserves
+    #    the bare provider name for clients that want it.
     from .config import get_passthrough_config
     pt = get_passthrough_config()
     if pt["enabled"] and _catalog_cache["data"]:
@@ -587,7 +602,7 @@ async def list_models(_=Depends(verify_auth)):
         for m in _catalog_cache["data"]:
             if m["provider"] not in allowed:
                 continue
-            mid = m["id"]
+            mid = f"{m['provider']}/{m['id']}"
             if mid in seen_ids:
                 continue
             seen_ids.add(mid)
@@ -644,13 +659,27 @@ async def get_model(model_id: str, _=Depends(verify_auth)):
             "owned_by": "fllmingo", "fllmingo_tier": True,
         }
 
-    # 3. Passthrough catalog — allowlist-filtered
+    # 3. Passthrough catalog — allowlist-filtered.
+    #    Accepts both namespaced ("provider/model") and bare ("model") forms.
+    #    For bare ids shared across providers, the first allowlisted match wins.
     if _catalog_cache["data"]:
         from .config import get_passthrough_config
         pt = get_passthrough_config()
         allowed = set(pt["providers"]) if pt["enabled"] else set()
+        # Parse namespaced form to narrow the search
+        ns_provider, _, ns_model = model_id.partition("/")
         for m in _catalog_cache["data"]:
-            if m["id"] == model_id and m["provider"] in allowed:
+            if m["provider"] not in allowed:
+                continue
+            if ns_model:  # namespaced query — match provider + bare model
+                if m["provider"] == ns_provider and m["id"] == ns_model:
+                    return {
+                        "id": model_id, "object": "model",
+                        "owned_by": m.get("owned_by", m["provider"]),
+                        "fllmingo_passthrough": True,
+                        "fllmingo_provider": m["provider"],
+                    }
+            elif m["id"] == model_id:  # bare query — first match wins
                 return {
                     "id": m["id"], "object": "model",
                     "owned_by": m.get("owned_by", m["provider"]),

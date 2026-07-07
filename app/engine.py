@@ -200,12 +200,30 @@ async def route_request(
             allowed = set(pt["providers"])
             candidates = []
 
+            # Parse namespaced form ("provider/model") so callers can disambiguate
+            # models that share a name across providers (e.g. glm-5.2 served by both
+            # harvest_pool and paid_pool). Bare ids still work — we just match them
+            # against the first allowlisted provider that exposes them.
+            ns_provider: str | None = None
+            ns_model: str | None = None
+            if "/" in incoming_model:
+                ns_provider, _, ns_model = incoming_model.partition("/")
+                if not ns_model or ns_provider not in allowed:
+                    yield ("error", {"code": 404, "message": f"Model '{incoming_model}' not found in passthrough providers: {sorted(allowed)}"})
+                    return
+                allowed = {ns_provider}  # restrict to the explicit provider
+
             # 1. Try live catalog cache (has all models the provider actually serves)
             #    Imported lazily to avoid circular import with main.py
             from .state import catalog_cache as _catalog_cache
             catalog = _catalog_cache.get("data", [])
             for m in catalog:
-                if m["id"] == incoming_model and m["provider"] in allowed:
+                if m["provider"] not in allowed:
+                    continue
+                if ns_model is not None:
+                    if m["id"] == ns_model:
+                        candidates.append({"provider": m["provider"], "model": ns_model})
+                elif m["id"] == incoming_model:
                     candidates.append({"provider": m["provider"], "model": incoming_model})
 
             # 2. Cold-start fallback: catalog empty → check static config models map
@@ -214,7 +232,10 @@ async def route_request(
                     if prov_name not in allowed:
                         continue
                     models = prov_cfg.get("models", {})
-                    if incoming_model in models or "*" in models:
+                    if ns_model is not None:
+                        if ns_model in models or "*" in models:
+                            candidates.append({"provider": prov_name, "model": ns_model})
+                    elif incoming_model in models or "*" in models:
                         candidates.append({"provider": prov_name, "model": incoming_model})
 
             if not candidates:
@@ -291,8 +312,17 @@ async def route_request(
                                 try:
                                     chunk_data = json.loads(data_str)
                                     usage = chunk_data.get("usage") or {}
-                                    pt = usage.get("prompt_tokens")
-                                    ct = usage.get("completion_tokens")
+                                    # Pool proxies (harvest + paid) embed usage inside
+                                    # choices[0].delta.usage rather than at root level.
+                                    # Check there as a fallback so token counts are
+                                    # captured regardless of which upstream format is used.
+                                    if not usage:
+                                        choices = chunk_data.get("choices") or []
+                                        if choices:
+                                            delta = choices[0].get("delta") or {}
+                                            usage = delta.get("usage") or {}
+                                    pt = usage.get("prompt_tokens") or usage.get("input_tokens")
+                                    ct = usage.get("completion_tokens") or usage.get("output_tokens")
                                     if pt is not None:
                                         collected_prompt_tokens = pt
                                     if ct is not None:
