@@ -227,15 +227,19 @@ async def route_request(
                     candidates.append({"provider": m["provider"], "model": incoming_model})
 
             # 2. Cold-start fallback: catalog empty → check static config models map
+            #    An empty models dict ({}) signals passthrough intent (accept any
+            #    model the upstream serves), so treat it like "*". This prevents
+            #    false "not found" errors when the catalog cache is momentarily
+            #    empty (server restart, upstream blip).
             if not candidates:
                 for prov_name, prov_cfg in config.get("providers", {}).items():
                     if prov_name not in allowed:
                         continue
                     models = prov_cfg.get("models", {})
                     if ns_model is not None:
-                        if ns_model in models or "*" in models:
+                        if ns_model in models or "*" in models or not models:
                             candidates.append({"provider": prov_name, "model": ns_model})
-                    elif incoming_model in models or "*" in models:
+                    elif incoming_model in models or "*" in models or not models:
                         candidates.append({"provider": prov_name, "model": incoming_model})
 
             if not candidates:

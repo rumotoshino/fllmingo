@@ -1175,9 +1175,19 @@ async def api_catalog(
         await asyncio.gather(*tasks)
 
         all_models.sort(key=lambda x: (x["provider"], x["id"]))
-        _catalog_cache["data"] = all_models
-        _catalog_cache["ts"] = time.time()
-        data = all_models
+
+        # Don't clobber good cached data with empty results from a failed
+        # refresh. If every provider was unreachable but we still have data
+        # from the last successful refresh, keep it — better stale than empty.
+        if all_models or not _catalog_cache["data"]:
+            _catalog_cache["data"] = all_models
+            _catalog_cache["ts"] = time.time()
+        else:
+            logger.warning(
+                "Catalog refresh returned 0 models but cache has %d — keeping stale cache",
+                len(_catalog_cache["data"]),
+            )
+        data = _catalog_cache["data"]
 
     # Apply server-side filters and sorting on cached data
     filtered = list(data)
