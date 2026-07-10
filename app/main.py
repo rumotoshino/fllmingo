@@ -100,6 +100,7 @@ async def lifespan(app: FastAPI):
     watcher = asyncio.create_task(watch_config())
     probe = asyncio.create_task(health_probe_loop())
     rate_sweeper = asyncio.create_task(_rate_bucket_sweeper())
+    catalog_refresher = asyncio.create_task(catalog_refresh_loop())
 
     # Warm the catalog cache once at startup so /v1/models/{id} lookups don't
     # 404 on bare model names until a human opens the catalog tab in the UI.
@@ -119,6 +120,7 @@ async def lifespan(app: FastAPI):
     watcher.cancel()
     probe.cancel()
     rate_sweeper.cancel()
+    catalog_refresher.cancel()
     catalog_warmup.cancel()
     await _http_client.aclose()
 
@@ -1849,8 +1851,37 @@ async def api_delete_template(name: str):
 #  Health Probes (periodic background pings)
 # ═══════════════════════════════════════════════════════════════════
 
+async def _probe_one(name: str, pcfg: dict):
+    """Probe a single provider's /models endpoint."""
+    endpoint = pcfg.get("endpoint", "").rstrip("/")
+    key = pcfg.get("key", "")
+    if not endpoint:
+        return
+    try:
+        if _http_client:
+            probe_headers = {}
+            if key:
+                probe_headers["Authorization"] = f"Bearer {key}"
+            resp = await _http_client.get(
+                f"{endpoint}/models",
+                headers=probe_headers,
+                timeout=10,
+            )
+            if resp.status_code == 200:
+                await db.update_provider_health(name, success=True)
+            else:
+                await db.update_provider_health(name, success=False, error=f"probe {resp.status_code}")
+    except Exception as e:
+        await db.update_provider_health(name, success=False, error=f"probe error: {str(e)[:100]}")
+
+
 async def health_probe_loop():
-    """Background task: ping each provider's /models endpoint periodically."""
+    """Background task: ping each provider's /models endpoint periodically.
+
+    Probes run in parallel via asyncio.gather for speed (was sequential —
+    each provider waited for the previous, making the full sweep take
+    N × 10s instead of ~10s flat).
+    """
     while True:
         try:
             cfg = get_config()
@@ -1858,34 +1889,38 @@ async def health_probe_loop():
             if not probe_cfg.get("enabled", False):
                 await asyncio.sleep(60)
                 continue
-            interval = int(probe_cfg.get("interval_seconds", 300))
-            for name, pcfg in cfg.get("providers", {}).items():
-                endpoint = pcfg.get("endpoint", "").rstrip("/")
-                key = pcfg.get("key", "")
-                if not endpoint:
-                    continue
-                try:
-                    if _http_client:
-                        probe_headers = {}
-                        if key:
-                            probe_headers["Authorization"] = f"Bearer {key}"
-                        resp = await _http_client.get(
-                            f"{endpoint}/models",
-                            headers=probe_headers,
-                            timeout=10,
-                        )
-                        if resp.status_code == 200:
-                            await db.update_provider_health(name, success=True)
-                        else:
-                            await db.update_provider_health(name, success=False, error=f"probe {resp.status_code}")
-                except Exception as e:
-                    await db.update_provider_health(name, success=False, error=f"probe error: {str(e)[:100]}")
+            interval = int(probe_cfg.get("interval_seconds", 900))
+            providers = cfg.get("providers", {})
+            # Probe all providers in parallel
+            await asyncio.gather(
+                *(_probe_one(name, pcfg) for name, pcfg in providers.items()),
+                return_exceptions=True,
+            )
+            logger.info("Health probe: %d providers checked in parallel", len(providers))
             await asyncio.sleep(interval)
         except asyncio.CancelledError:
             raise
         except Exception as e:
             logger.warning(f"Health probe loop error: {e}")
             await asyncio.sleep(60)
+
+
+async def catalog_refresh_loop():
+    """Background task: refresh the model catalog every 15 minutes.
+
+    Keeps _catalog_cache warm so /v1/models lookups never fall through to
+    the static fallback during a cold cache window.
+    """
+    interval = 900  # 15 minutes
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            await api_catalog(refresh=True)
+            logger.info("Catalog auto-refresh: %d models cached", len(_catalog_cache.get("data", [])))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(f"Catalog refresh loop error: {e}")
 
 
 
