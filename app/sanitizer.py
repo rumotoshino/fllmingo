@@ -53,11 +53,18 @@ def sanitize_for_model(
 
 
 def auto_strip_on_400(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
-    """Aggressive strip for retry after a 400 — removes all suspicious params."""
+    """Aggressive strip for retry after a 400 — removes all suspicious params.
+
+    Handles two common failure patterns:
+      1. Unknown params: think, reasoning, reasoning_effort, service_tier
+         (Responses API params leaking into chat completions)
+      2. reasoning_effort + tools conflict: some upstreams (e.g. vsllm/gpt-5.x)
+         reject reasoning_effort when function tools are present
+    """
     from .config import get_config
 
     cfg = get_config()
     auto_strip = cfg.get("routing", {}).get("auto_strip_on_400", [
-        "reasoning_effort", "service_tier"
+        "reasoning_effort", "service_tier", "think", "reasoning",
     ])
     return strip_params(payload, auto_strip)

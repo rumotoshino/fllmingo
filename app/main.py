@@ -446,6 +446,16 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
                     cc_body["messages"].append({"role": "assistant", "content": item.get("content", "")})
                 elif role == "system":
                     cc_body["messages"].append({"role": "system", "content": item.get("content", "")})
+                elif role == "developer":
+                    cc_body["messages"].append({"role": "system", "content": item.get("content", "")})
+
+    # instructions → system message (Responses API uses "instructions" for system prompt)
+    if "instructions" in body and body["instructions"]:
+        instructions_msg = {"role": "system", "content": body["instructions"]}
+        if "messages" in cc_body:
+            cc_body["messages"].insert(0, instructions_msg)
+        else:
+            cc_body["messages"] = [instructions_msg]
 
     # tools → chat-completions shape
     if "tools" in body and body["tools"]:
@@ -476,6 +486,49 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
     for k in ("temperature", "top_p", "stop"):
         if k in body:
             cc_body[k] = body[k]
+
+    # ── Reasoning/thinking params (Responses API → Chat Completions) ──
+    # The Responses API uses "reasoning" or "think" for thinking config.
+    # Chat Completions uses "reasoning_effort" (a string like "low"/"medium"/"high").
+    # We translate what we can and strip the rest — most upstream providers
+    # only understand reasoning_effort or nothing at all.
+    reasoning = body.get("reasoning")
+    think = body.get("think")
+    if reasoning and isinstance(reasoning, dict):
+        # Responses API: {"reasoning": {"effort": "high"}} → reasoning_effort
+        effort = reasoning.get("effort")
+        if effort:
+            cc_body["reasoning_effort"] = effort
+    elif think and isinstance(think, dict):
+        # Responses API: {"think": {"type": "enabled", "budget_tokens": N}}
+        # → reasoning_effort (best-effort map)
+        think_type = think.get("type", "")
+        budget = think.get("budget_tokens")
+        if think_type == "enabled":
+            # Map budget_tokens to effort level heuristically
+            if budget and budget > 0:
+                if budget >= 10000:
+                    cc_body["reasoning_effort"] = "high"
+                elif budget >= 4000:
+                    cc_body["reasoning_effort"] = "medium"
+                else:
+                    cc_body["reasoning_effort"] = "low"
+            else:
+                cc_body["reasoning_effort"] = "medium"
+        elif think_type == "disabled":
+            cc_body["reasoning_effort"] = "none"
+    elif "reasoning_effort" in body:
+        # Direct pass-through if already in chat-completions shape
+        cc_body["reasoning_effort"] = body["reasoning_effort"]
+
+    # NOTE: reasoning_effort + tools is rejected by some upstreams
+    # (e.g. vsllm gpt-5.6-luna). The sanitizer's auto_strip_on_400
+    # will handle this on retry — strip reasoning_effort when tools present
+    # and upstream returns 400.
+
+    # Also pass through service_tier if present
+    if "service_tier" in body:
+        cc_body["service_tier"] = body["service_tier"]
 
     is_stream = cc_body.get("stream", False)
 
