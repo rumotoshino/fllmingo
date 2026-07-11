@@ -374,6 +374,19 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
         raise HTTPException(503, "Server not ready")
 
     body = await request.json()
+
+    # Strip Responses-API-only params that leak into /v1/chat/completions.
+    # Hermes sometimes sends these here instead of /v1/responses.  Upstream
+    # providers reject them with 400 ("Unknown parameter: 'think'").
+    for _leak in ("think", "reasoning"):
+        if _leak in body:
+            body.pop(_leak, None)
+
+    # If reasoning_effort + tools are both present, strip reasoning_effort
+    # proactively — many upstreams (vsllm/gpt-5.x) reject this combo.
+    if body.get("reasoning_effort") and body.get("tools"):
+        body.pop("reasoning_effort", None)
+
     is_stream = body.get("stream", False)
 
     if is_stream:
