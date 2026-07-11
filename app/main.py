@@ -36,6 +36,14 @@ logging.basicConfig(
 )
 logger = logging.getLogger("llm-router")
 
+# ── Reasoning effort normalization map ─────────────────────────────
+# Hermes sends non-standard values like "xhigh" that upstreams reject.
+# GPT and non-GPT models share this normalization — applied in both
+# /v1/chat/completions and /v1/responses handlers.
+_REASONING_EFFORT_NORM: dict[str, str] = {
+    "xhigh": "high", "xlow": "low", "minimal": "low", "maximum": "high",
+}
+
 # Shared HTTP client
 _http_client: httpx.AsyncClient | None = None
 
@@ -375,22 +383,30 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
 
     body = await request.json()
 
-    # Responses-API-only top-level params. Always safe to strip -
-    # no chat-completions API accepts them.
-    for _leak in ("reasoning", "instructions"):
-        body.pop(_leak, None)
-
-    # Narrow guard: only for gpt-5.x family known to reject
-    # think and reasoning_effort+tools. Other models handle fine.
-    model_name = (body.get("model") or "").lower()
-    is_gpt5 = ("gpt-5" in model_name) or ("gpt5" in model_name)
-    if is_gpt5:
-        if body.get("think"):
-            logger.info("Stripping think from gpt-5 chat completion")
-            body.pop("think", None)
-        if body.get("reasoning_effort") and body.get("tools"):
-            logger.info("Stripping reasoning_effort (tools present) from gpt-5")
-            body.pop("reasoning_effort", None)
+    # GPT/OpenAI models reject SOME params on /v1/chat/completions
+    # (they want /v1/responses instead). We DON'T strip thinking params —
+    # pass them through and let auto_strip_on_400 handle upstream rejection.
+    # But we DO rename max_tokens → max_completion_tokens for GPT-5+.
+    _model = (body.get("model") or "").lower()
+    if "gpt" in _model:
+        if "max_tokens" in body:
+            body["max_completion_tokens"] = body.pop("max_tokens")
+            logger.info(f"Renamed max_tokens → max_completion_tokens for {_model}")
+        # Normalize reasoning_effort too — OpenAI only accepts standard values
+        _re = body.get("reasoning_effort")
+        if _re and _re not in ("low", "medium", "high", "none"):
+            _norm = _REASONING_EFFORT_NORM.get(str(_re).lower())
+            if _norm:
+                logger.info(f"Normalizing reasoning_effort {_re!r} → {_norm!r} for GPT")
+                body["reasoning_effort"] = _norm
+    else:
+        # Normalize reasoning_effort for non-GPT models — Hermes sends
+        # non-standard values like "xhigh" that upstreams reject as 400.
+        _re = body.get("reasoning_effort")
+        if _re and _re not in ("low", "medium", "high", "none"):
+            _norm = _REASONING_EFFORT_NORM.get(str(_re).lower(), "medium")
+            logger.info(f"Normalizing reasoning_effort {_re!r} → {_norm!r}")
+            body["reasoning_effort"] = _norm
     is_stream = body.get("stream", False)
 
     if is_stream:
@@ -538,10 +554,31 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
         # Direct pass-through if already in chat-completions shape
         cc_body["reasoning_effort"] = body["reasoning_effort"]
 
-    # NOTE: reasoning_effort + tools is rejected by some upstreams
-    # (e.g. vsllm gpt-5.6-luna). The sanitizer's auto_strip_on_400
-    # will handle this on retry — strip reasoning_effort when tools present
-    # and upstream returns 400.
+    # GPT/OpenAI models reject ALL thinking params on /v1/chat/completions.
+    # Strip proactively — the chat completions handler strips too, but
+    # /v1/responses goes through route_request which may skip provider-side
+    # stripping.  Match the same guard we use in /v1/chat/completions.
+    _res_model = (cc_body.get("model") or "").lower()
+    if "gpt" in _res_model:
+        # GPT-5+ on OpenAI demands max_completion_tokens, not max_tokens
+        if "max_tokens" in cc_body:
+            cc_body["max_completion_tokens"] = cc_body.pop("max_tokens")
+            logger.info(f"Renamed max_tokens → max_completion_tokens for {_res_model}")
+        # Normalize reasoning_effort too — OpenAI only accepts standard values
+        _re_res = cc_body.get("reasoning_effort")
+        if _re_res and _re_res not in ("low", "medium", "high", "none"):
+            _norm = _REASONING_EFFORT_NORM.get(str(_re_res).lower())
+            if _norm:
+                logger.info(f"Normalizing reasoning_effort {_re_res!r} → {_norm!r} for GPT")
+                cc_body["reasoning_effort"] = _norm
+    else:
+        # Normalize reasoning_effort for non-GPT models — Hermes sends
+        # non-standard values like "xhigh" that upstreams reject as 400.
+        _re_res = cc_body.get("reasoning_effort")
+        if _re_res and _re_res not in ("low", "medium", "high", "none"):
+            _norm = _REASONING_EFFORT_NORM.get(str(_re_res).lower(), "medium")
+            logger.info(f"Normalizing reasoning_effort {_re_res!r} → {_norm!r}")
+            cc_body["reasoning_effort"] = _norm
 
     # Also pass through service_tier if present
     if "service_tier" in body:
