@@ -375,18 +375,22 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
 
     body = await request.json()
 
-    # Strip Responses-API-only params that leak into /v1/chat/completions.
-    # Hermes sometimes sends these here instead of /v1/responses.  Upstream
-    # providers reject them with 400 ("Unknown parameter: 'think'").
-    for _leak in ("think", "reasoning"):
-        if _leak in body:
-            body.pop(_leak, None)
+    # Responses-API-only top-level params. Always safe to strip -
+    # no chat-completions API accepts them.
+    for _leak in ("reasoning", "instructions"):
+        body.pop(_leak, None)
 
-    # If reasoning_effort + tools are both present, strip reasoning_effort
-    # proactively — many upstreams (vsllm/gpt-5.x) reject this combo.
-    if body.get("reasoning_effort") and body.get("tools"):
-        body.pop("reasoning_effort", None)
-
+    # Narrow guard: only for gpt-5.x family known to reject
+    # think and reasoning_effort+tools. Other models handle fine.
+    model_name = (body.get("model") or "").lower()
+    is_gpt5 = ("gpt-5" in model_name) or ("gpt5" in model_name)
+    if is_gpt5:
+        if body.get("think"):
+            logger.info("Stripping think from gpt-5 chat completion")
+            body.pop("think", None)
+        if body.get("reasoning_effort") and body.get("tools"):
+            logger.info("Stripping reasoning_effort (tools present) from gpt-5")
+            body.pop("reasoning_effort", None)
     is_stream = body.get("stream", False)
 
     if is_stream:
