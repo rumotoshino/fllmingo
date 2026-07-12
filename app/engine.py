@@ -14,6 +14,12 @@ import httpx
 from . import database as db
 from .config import get_config, resolve_tier, resolve_direct_alias, get_provider_config, get_passthrough_config
 from .sanitizer import sanitize_for_model, auto_strip_on_400
+from .responses_translator import (
+    needs_responses_api,
+    chat_completions_to_responses,
+    responses_to_chat_completions,
+    translate_responses_stream_chunk,
+)
 
 logger = logging.getLogger("llm-router.engine")
 
@@ -60,7 +66,6 @@ async def _forward_to_provider(
     For non-streaming, returns parsed JSON.
     """
     endpoint = provider_cfg["endpoint"].rstrip("/")
-    url = f"{endpoint}/chat/completions"
     api_key = provider_cfg.get("key", "")
     timeout = provider_cfg.get("timeout", 60)
 
@@ -79,6 +84,20 @@ async def _forward_to_provider(
     body = {**payload, "model": model}
     is_stream_req = body.get("stream", False)
 
+    # ── GPT Responses API upgrade ────────────────────────────────
+    # GPT-5.x rejects tools + reasoning_effort on /v1/chat/completions
+    # with "use /v1/responses".  Instead of stripping reasoning_effort
+    # (which kills thinking), we translate to Responses API, forward to
+    # /v1/responses, and translate the response back.  The rest of the
+    # pipeline never knows.
+    use_responses = needs_responses_api(model, body)
+    if use_responses:
+        url = f"{endpoint}/responses"
+        body = chat_completions_to_responses(body)
+        logger.info("GPT responses-upgrade: %s → /v1/responses (tools + reasoning)", model)
+    else:
+        url = f"{endpoint}/chat/completions"
+
     try:
         if is_stream_req:
             # Streaming: use client.send(stream=True) to avoid buffering the
@@ -90,14 +109,24 @@ async def _forward_to_provider(
             )
             resp = await client.send(request, stream=True)
             if resp.status_code == 200:
+                if use_responses:
+                    # Wrap the streaming response in a translator that converts
+                    # Responses API SSE events → chat completions SSE chunks.
+                    return 200, _ResponsesStreamAdapter(resp), ""
                 return 200, resp, ""
             # Non-200: drain body, close stream, return error text
             await resp.aread()
             text = resp.text
             await resp.aclose()
             return resp.status_code, text, f"HTTP {resp.status_code}: {text[:200]}"
+
         resp = await client.post(url, json=body, headers=headers, timeout=timeout)
         if resp.status_code == 200:
+            if use_responses:
+                # Translate Responses API JSON → chat completions JSON
+                cc_resp = responses_to_chat_completions(resp.json())
+                # Return a synthetic httpx.Response-like that .json() works on
+                return 200, _JsonResponseProxy(cc_resp), ""
             return 200, resp, ""
         return resp.status_code, resp.text, f"HTTP {resp.status_code}: {resp.text[:200]}"
     except httpx.TimeoutException:
@@ -107,6 +136,46 @@ async def _forward_to_provider(
     except Exception as e:
         logger.exception("Unexpected error forwarding to %s", provider_name)
         return 500, b"", str(e)
+
+
+class _JsonResponseProxy:
+    """Minimal proxy so non-streaming callers can call .json() on the translated response."""
+
+    def __init__(self, data: dict):
+        self._data = data
+        self.status_code = 200
+
+    def json(self) -> dict:
+        return self._data
+
+
+class _ResponsesStreamAdapter:
+    """Wraps an httpx streaming response, translating Responses API SSE → chat completions SSE.
+
+    Implements async iteration via aiter_bytes() so the engine's existing
+    streaming loop works unchanged.
+    """
+
+    def __init__(self, resp: httpx.Response):
+        self._resp = resp
+        self.status_code = 200
+
+    async def aiter_bytes(self):
+        """Yield translated chat-completion SSE chunks as bytes."""
+        buffer = ""
+        async for raw in self._resp.aiter_bytes():
+            buffer += raw.decode("utf-8", errors="replace")
+            while "\n" in buffer:
+                line, buffer = buffer.split("\n", 1)
+                line = line.rstrip("\r")
+                if not line:
+                    continue
+                translated = translate_responses_stream_chunk(line)
+                if translated:
+                    yield translated.encode("utf-8")
+
+    async def aclose(self):
+        await self._resp.aclose()
 
 
 
@@ -287,7 +356,7 @@ async def route_request(
             # ── Success ────────────────────────────────────────────
             await db.update_provider_health(prov_name, success=True)
 
-            if is_stream and isinstance(response, httpx.Response):
+            if is_stream and (isinstance(response, httpx.Response) or isinstance(response, _ResponsesStreamAdapter)):
                 # Stream SSE chunks back to client using aiter_bytes for raw
                 # byte-perfect forwarding. aiter_lines() drops empty lines
                 # (SSE event delimiters) and decodes inconsistently, which
@@ -368,8 +437,7 @@ async def route_request(
                     "completion_tokens": collected_completion_tokens,
                     "stripped_params": strip_log,
                 })
-            elif isinstance(response, httpx.Response):
-                # Non-streaming JSON response
+            elif isinstance(response, (httpx.Response, _JsonResponseProxy)):
                 try:
                     data = response.json()
                 except (json.JSONDecodeError, ValueError):
@@ -451,11 +519,11 @@ async def route_request(
                 if status2 == 200:
                     await db.update_provider_health(prov_name, success=True)
                     latency_ms2 = int((time.monotonic() - start_time) * 1000)
-                    if is_stream and isinstance(response2, httpx.Response):
+                    if is_stream and (isinstance(response2, httpx.Response) or isinstance(response2, _ResponsesStreamAdapter)):
                         async for raw in response2.aiter_bytes():
                             if raw:
                                 yield ("chunk", raw.decode("utf-8", errors="replace"))
-                    elif isinstance(response2, httpx.Response):
+                    elif isinstance(response2, (httpx.Response, _JsonResponseProxy)):
                         yield ("response", response2.json())
 
                     yield ("done", {
