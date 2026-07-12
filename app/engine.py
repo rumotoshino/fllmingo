@@ -16,6 +16,8 @@ from .config import get_config, resolve_tier, resolve_direct_alias, get_provider
 from .sanitizer import sanitize_for_model, auto_strip_on_400
 from .responses_translator import (
     needs_responses_api,
+    is_gpt_model,
+    responses_hint_in_error,
     chat_completions_to_responses,
     responses_to_chat_completions,
     translate_responses_stream_chunk,
@@ -84,19 +86,13 @@ async def _forward_to_provider(
     body = {**payload, "model": model}
     is_stream_req = body.get("stream", False)
 
-    # ── GPT Responses API upgrade ────────────────────────────────
-    # GPT-5.x rejects tools + reasoning_effort on /v1/chat/completions
-    # with "use /v1/responses".  Instead of stripping reasoning_effort
-    # (which kills thinking), we translate to Responses API, forward to
-    # /v1/responses, and translate the response back.  The rest of the
-    # pipeline never knows.
-    use_responses = needs_responses_api(model, body)
-    if use_responses:
-        url = f"{endpoint}/responses"
-        body = chat_completions_to_responses(body)
-        logger.info("GPT responses-upgrade: %s → /v1/responses (tools + reasoning)", model)
-    else:
-        url = f"{endpoint}/chat/completions"
+    # ── GPT Responses API: reactive, not preemptive ──��───────────
+    # We always try /chat/completions first.  Pool proxies (New API,
+    # One API distributors) accept GPT+tools natively on chat/completions.
+    # Only direct OpenAI rejects GPT+tools+reasoning with 400 "use
+    # /v1/responses" — and we handle that in the 400 retry below.
+    use_responses = False
+    url = f"{endpoint}/chat/completions"
 
     try:
         if is_stream_req:
@@ -118,6 +114,28 @@ async def _forward_to_provider(
             await resp.aread()
             text = resp.text
             await resp.aclose()
+
+            # Reactive: GPT + tools + 400 "responses" hint → upgrade to /v1/responses
+            if resp.status_code == 400 and is_gpt_model(model) and body.get("tools") and responses_hint_in_error(text):
+                logger.info("Reactive responses-upgrade (stream): %s 400 → /v1/responses", model)
+                rbody = chat_completions_to_responses(body)
+                rurl = f"{endpoint}/responses"
+                try:
+                    timeout_obj2 = httpx.Timeout(timeout)
+                    req2 = client.build_request("POST", rurl, json=rbody, headers=headers, timeout=timeout_obj2)
+                    resp2 = await client.send(req2, stream=True)
+                    if resp2.status_code == 200:
+                        return 200, _ResponsesStreamAdapter(resp2), ""
+                    await resp2.aread()
+                    t2 = resp2.text
+                    await resp2.aclose()
+                    return resp2.status_code, t2, f"HTTP {resp2.status_code}: {t2[:200]}"
+                except httpx.TimeoutException:
+                    return 504, b"", f"Timeout after {timeout}s"
+                except Exception as e:
+                    logger.exception("Reactive responses-upgrade failed (stream) for %s", provider_name)
+                    return 500, b"", str(e)
+
             return resp.status_code, text, f"HTTP {resp.status_code}: {text[:200]}"
 
         resp = await client.post(url, json=body, headers=headers, timeout=timeout)
@@ -128,6 +146,24 @@ async def _forward_to_provider(
                 # Return a synthetic httpx.Response-like that .json() works on
                 return 200, _JsonResponseProxy(cc_resp), ""
             return 200, resp, ""
+
+        # Reactive: GPT + tools + 400 "responses" hint → upgrade to /v1/responses
+        if resp.status_code == 400 and is_gpt_model(model) and body.get("tools") and responses_hint_in_error(resp.text):
+            logger.info("Reactive responses-upgrade (non-stream): %s 400 → /v1/responses", model)
+            rbody = chat_completions_to_responses(body)
+            rurl = f"{endpoint}/responses"
+            try:
+                resp2 = await client.post(rurl, json=rbody, headers=headers, timeout=timeout)
+                if resp2.status_code == 200:
+                    cc_resp = responses_to_chat_completions(resp2.json())
+                    return 200, _JsonResponseProxy(cc_resp), ""
+                return resp2.status_code, resp2.text, f"HTTP {resp2.status_code}: {resp2.text[:200]}"
+            except httpx.TimeoutException:
+                return 504, b"", f"Timeout after {timeout}s"
+            except Exception as e:
+                logger.exception("Reactive responses-upgrade failed (non-stream) for %s", provider_name)
+                return 500, b"", str(e)
+
         return resp.status_code, resp.text, f"HTTP {resp.status_code}: {resp.text[:200]}"
     except httpx.TimeoutException:
         return 504, b"", f"Timeout after {timeout}s"

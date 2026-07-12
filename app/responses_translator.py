@@ -37,21 +37,33 @@ def _normalize_fc_id(call_id: str) -> str:
     return "fc_" + call_id
 
 
-def needs_responses_api(model: str, payload: dict[str, Any]) -> bool:
-    """Return True if this request should be forwarded to /v1/responses.
-
-    Criteria: GPT model + tools present.
-    GPT-5.x models have implicit reasoning enabled by default, so OpenAI
-    rejects ANY tool call on /v1/chat/completions with "use /v1/responses
-    or set reasoning_effort to 'none'".  We always upgrade to /v1/responses
-    when tools are present for GPT models — this preserves thinking AND
-    tool calling without stripping anything.
-    """
+def is_gpt_model(model: str) -> bool:
+    """Check if a model name is a GPT/o-series model."""
     m = (model or "").lower()
-    is_gpt = "gpt" in m or "o1" in m or "o3" in m or "o4" in m
-    if not is_gpt:
+    return "gpt" in m or "o1" in m or "o3" in m or "o4" in m
+
+
+def needs_responses_api(model: str, payload: dict[str, Any]) -> bool:
+    """Return True if this request MIGHT need /v1/responses.
+
+    Conservative check: GPT model + tools present.  This is used as a hint
+    for reactive retry — we try /chat/completions first and only upgrade
+    to /v1/responses if the provider returns a 400 mentioning "responses".
+
+    Pool proxies / distributors (New API, One API) accept GPT+tools on
+    /chat/completions natively, so the preemptive upgrade broke their
+    streaming.  The reactive approach handles both direct OpenAI and
+    pool proxies correctly.
+    """
+    if not is_gpt_model(model):
         return False
     return bool(payload.get("tools"))
+
+
+def responses_hint_in_error(error: str) -> bool:
+    """Check if a 400 error message hints that /v1/responses is required."""
+    e = (error or "").lower()
+    return "responses" in e or "reasoning_effort" in e
 
 
 def chat_completions_to_responses(payload: dict[str, Any]) -> dict[str, Any]:
@@ -368,6 +380,14 @@ def translate_responses_stream_chunk(line: str) -> str | None:
             "usage": usage,
         }
         return f"data: {json.dumps(chunk)}\n\n"
+
+    # ── Chat completions passthrough ────────────────────────────────
+    # Some upstream proxies (New API / One API distributors) accept
+    # /v1/responses for non-streaming but emit chat-completion SSE chunks
+    # for streaming.  If the chunk is already in chat-completions shape,
+    # pass it through untouched instead of trying to translate.
+    if event.get("object") == "chat.completion.chunk" or "choices" in event:
+        return f"data: {json.dumps(event)}\n\n"
 
     # Skip all other event types (response.created, response.in_progress, reasoning, etc.)
     return None
