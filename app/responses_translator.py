@@ -19,6 +19,24 @@ from typing import Any
 logger = logging.getLogger("llm-router.responses-translator")
 
 
+def _normalize_fc_id(call_id: str) -> str:
+    """Ensure a tool call ID starts with 'fc_' for the Responses API.
+
+    OpenAI's /v1/responses requires function_call item IDs to begin with 'fc'.
+    Chat completions uses 'call_*' IDs.  We rewrite them so the Responses API
+    accepts them, and keep a consistent mapping so function_call_output items
+    reference the same rewritten ID.
+    """
+    if not call_id:
+        return f"fc_{uuid.uuid4().hex[:24]}"
+    if call_id.startswith("fc"):
+        return call_id
+    # Rewrite call_XXX → fc_XXX (deterministic so output items can match)
+    if call_id.startswith("call_"):
+        return "fc_" + call_id[5:]
+    return "fc_" + call_id
+
+
 def needs_responses_api(model: str, payload: dict[str, Any]) -> bool:
     """Return True if this request should be forwarded to /v1/responses.
 
@@ -85,8 +103,8 @@ def chat_completions_to_responses(payload: dict[str, Any]) -> dict[str, Any]:
                     fn = tc.get("function", {})
                     resp_input.append({
                         "type": "function_call",
-                        "id": tc.get("id", f"fc_{uuid.uuid4().hex[:24]}"),
-                        "call_id": tc.get("id", f"call_{uuid.uuid4().hex[:24]}"),
+                        "id": _normalize_fc_id(tc.get("id", "")),
+                        "call_id": _normalize_fc_id(tc.get("id", "")),
                         "name": fn.get("name", ""),
                         "arguments": fn.get("arguments", "{}"),
                     })
@@ -96,7 +114,7 @@ def chat_completions_to_responses(payload: dict[str, Any]) -> dict[str, Any]:
             # Tool result messages → function_call_output
             resp_input.append({
                 "type": "function_call_output",
-                "call_id": msg.get("tool_call_id", ""),
+                "call_id": _normalize_fc_id(msg.get("tool_call_id", "")),
                 "output": content if isinstance(content, str) else str(content),
             })
 
