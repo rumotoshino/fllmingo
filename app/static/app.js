@@ -524,28 +524,53 @@ function updateNavMoreState() {
 
 
 
-// ─── Theme selector ───
-function selectTheme(name) {
-    document.documentElement.setAttribute('data-theme', name);
-    localStorage.setItem('fllmin' + 'go-theme', name);
-    document.querySelectorAll('.theme-card').forEach(c => {
-        c.classList.toggle('active', c.dataset.themeVal === name);
+// ─── Theme system (unified) ───
+const FLLMINGO_THEMES = ['dark', 'light', 'vscode', 'amoled', 'solarized', 'nord'];
+const FLLMINGO_THEME_KEY = 'fllmingo-theme';
+
+function applyTheme(name, persist = true) {
+    const theme = FLLMINGO_THEMES.includes(name) ? name : 'dark';
+    document.documentElement.setAttribute('data-theme', theme);
+    if (persist) localStorage.setItem(FLLMINGO_THEME_KEY, theme);
+
+    document.querySelectorAll('.theme-card').forEach(card => {
+        const selected = card.dataset.themeVal === theme;
+        card.classList.toggle('active', selected);
+        card.setAttribute('aria-pressed', selected ? 'true' : 'false');
     });
+
+    const toggle = document.querySelector('.theme-toggle[onclick="toggleTheme()"]');
+    if (toggle) {
+        const labels = { dark: 'Dark', light: 'Light', vscode: 'VS Code', amoled: 'AMOLED', solarized: 'Solarized', nord: 'Nord' };
+        toggle.textContent = theme === 'light' ? '♆' : '◐';
+        toggle.title = 'Theme: ' + labels[theme] + '. Click to cycle.';
+        toggle.setAttribute('aria-label', 'Current theme ' + labels[theme] + '; switch theme');
+    }
+
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) {
+        const canvas = getComputedStyle(document.documentElement).getPropertyValue('--bg-deep').trim();
+        if (canvas) meta.setAttribute('content', canvas);
+    }
+
+    window.dispatchEvent(new CustomEvent('fllmingo:themechange', { detail: { theme } }));
+    return theme;
+}
+
+function selectTheme(name) {
+    applyTheme(name, true);
 }
 
 function initTheme() {
-    const saved = localStorage.getItem('fllmin' + 'go-theme') || 'dark';
-    document.documentElement.setAttribute('data-theme', saved);
-    document.querySelectorAll('.theme-card').forEach(c => {
-        c.classList.toggle('active', c.dataset.themeVal === saved);
-    });
+    let saved = 'dark';
+    try { saved = localStorage.getItem(FLLMINGO_THEME_KEY) || 'dark'; } catch (_) {}
+    applyTheme(saved, false);
 }
 
-// Override the old toggleTheme to cycle through main themes
 function toggleTheme() {
     const current = document.documentElement.getAttribute('data-theme') || 'dark';
-    const next = current === 'dark' ? 'light' : 'dark';
-    selectTheme(next);
+    const index = FLLMINGO_THEMES.indexOf(current);
+    applyTheme(FLLMINGO_THEMES[(index + 1) % FLLMINGO_THEMES.length], true);
 }
 
 
@@ -701,9 +726,7 @@ function initApp() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    // Restore theme preference
-    const saved = localStorage.getItem('fllmingo-theme');
-    if (saved) document.documentElement.setAttribute('data-theme', saved);
+    // initTheme() called inside initApp() handles theme restore
 
     // Check if already authenticated (e.g. page refresh with session token)
     const existingToken = getDashboardToken();
@@ -735,6 +758,39 @@ function initNav() {
     });
 }
 
+
+function closeSidebar() {
+    const sb = document.getElementById('sidebar');
+    const bd = document.getElementById('sidebarBackdrop');
+    if (sb) sb.classList.remove('open');
+    if (bd) bd.classList.remove('show');
+}
+
+window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeSidebar();
+});
+
+window.addEventListener('resize', () => {
+    if (window.innerWidth > 959) closeSidebar();
+});
+
+function toggleSidebar() {
+    const sb = document.getElementById('sidebar');
+    const bd = document.getElementById('sidebarBackdrop');
+    if (!sb) return;
+    sb.classList.toggle('open');
+    if (bd) bd.classList.toggle('show', sb.classList.contains('open'));
+}
+
+function burstActiveNav(page) {
+    const active = document.querySelector(`.sidebar-item[data-page="${page}"]`);
+    if (!active) return;
+    active.classList.remove('nav-burst');
+    void active.offsetWidth;
+    active.classList.add('nav-burst');
+    setTimeout(() => active.classList.remove('nav-burst'), 520);
+}
+
 function switchPage(page) {
  if (!page) return; // Guard against undefined (e.g. hamburger button)
  currentPage = page;
@@ -745,6 +801,7 @@ function switchPage(page) {
  document.querySelectorAll('.page').forEach(p => {
  p.classList.toggle('active', p.id === `page-${page}`);
  });
+ burstActiveNav(page);
  switch (page) {
  case 'status': loadStatus(); loadUsage(); rehydrateLiveFeed(); break;
  case 'providers': loadProviders(); break;
@@ -768,6 +825,8 @@ function switchPage(page) {
  // Close hamburger menu after a tab is picked
  const m = document.getElementById('navMoreMenu');
  if (m) m.style.display = 'none';
+ // Close mobile sidebar after navigation
+ closeSidebar();
 }
 
 // ─── WebSocket live feed ───
@@ -829,10 +888,11 @@ function handleWSMessage(msg) {
     const stream = document.getElementById('liveStream');
     if (!stream) return;
     const line = document.createElement('div');
-    line.className = `log-line ${cls}`;
+    line.className = `log-line ${cls} log-line-enter`;
     line.textContent = lineText;
     if (stream.children.length > _LIVE_BUFFER_MAX) stream.removeChild(stream.firstChild);
     stream.appendChild(line);
+    setTimeout(() => line.classList.remove('log-line-enter'), 320);
     stream.scrollTop = stream.scrollHeight;
 }
 
@@ -965,19 +1025,32 @@ async function api(path, opts = {}) {
     return res.json();
 }
 
+// ─── UI motion helpers ───
+function setStatText(id, value) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const text = String(value);
+    if (el.textContent !== text) {
+        el.textContent = text;
+        el.classList.remove('stat-tick');
+        void el.offsetWidth;
+        el.classList.add('stat-tick');
+    }
+}
+
 // ─── Status page ───
 async function loadStatus() {
     try {
         const data = await api('/api/status');
-        document.getElementById('statRequests').textContent = data.stats.total.toLocaleString();
-        document.getElementById('statCost').textContent = `$${data.stats.total_cost.toFixed(2)}`;
+        setStatText('statRequests', data.stats.total.toLocaleString());
+        setStatText('statCost', `$${data.stats.total_cost.toFixed(2)}`);
 
         const errEl = document.getElementById('statErrors');
-        errEl.textContent = `${data.stats.error_rate}%`;
+        setStatText('statErrors', `${data.stats.error_rate}%`);
         errEl.className = `stat-value ${data.stats.error_rate > 5 ? 'red' : data.stats.error_rate > 2 ? 'amber' : ''}`;
 
         const tokens = data.stats.prompt_tokens + data.stats.completion_tokens;
-        document.getElementById('statTokens').textContent = formatTokens(tokens);
+        setStatText('statTokens', formatTokens(tokens));
 
         // Health table
         const tbody = document.getElementById('healthBody');
@@ -1413,11 +1486,10 @@ async function showAddModelModal(tierName) {
         try { catalogData = await api('/api/catalog'); } catch {}
     }
 
-    // Populate provider dropdown
     const provSelect = document.getElementById('addModelProvider');
-    const providers = [...new Set(catalogData.map(m => m.provider))];
+    const providers = await api('/api/providers').then(ps => ps.map(p => p.name));
     provSelect.innerHTML = '<option value="">-- select --</option>' +
-        providers.map(p => `<option value="${p}">${p}</option>`).join('');
+        providers.map(p => `<option value="${escapeAttr(p)}">${escapeHtml(p)}</option>`).join('');
 
     document.getElementById('addModelSelect').innerHTML = '<option value="">-- select provider first --</option>';
     document.getElementById('addModelModal').style.display = 'flex';
@@ -1437,7 +1509,8 @@ function filterModelsByProvider() {
 
 async function addModelToTier() {
     const provider = document.getElementById('addModelProvider').value;
-    const model = document.getElementById('addModelSelect').value;
+    const model = document.getElementById('addModelCustom')?.value.trim()
+        || document.getElementById('addModelSelect').value;
     if (!provider || !model) return alert('Select provider and model');
 
     try {

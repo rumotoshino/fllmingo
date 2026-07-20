@@ -31,10 +31,17 @@ def _resolve_env_vars(obj: Any) -> Any:
 
 
 def _resolve_key_env(obj: Any) -> Any:
-    """Resolve `key_env: VAR_NAME` → `key: <value>` while KEEPING key_env."""
+    """Resolve `key_env: VAR_NAME` → `key: <value>` while KEEPING key_env.
+
+    Also resolves `keys_env: [VAR1, VAR2, ...]` → `keys: [val1, val2, ...]`
+    for multi-key providers where different keys may unlock different model
+    groups on the upstream (e.g. New API distributors with per-group channels).
+    """
     if isinstance(obj, dict):
         if "key_env" in obj:
             obj = {**obj, "key": os.getenv(obj["key_env"], "")}
+        if "keys_env" in obj:
+            obj = {**obj, "keys": [os.getenv(v, "") for v in obj["keys_env"]]}
         if "auth_token_env" in obj:
             obj = {**obj, "auth_token": os.getenv(obj["auth_token_env"], "")}
         return {k: _resolve_key_env(v) for k, v in obj.items()}

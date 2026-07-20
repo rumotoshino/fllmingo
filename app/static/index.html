@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="light">
+<html lang="en" data-theme="dark">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <meta name="theme-color" content="#f4f4f6">
+    <meta name="theme-color" content="#07070c">
     <title>FLLMingo — FLLMingo</title>
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <script>
@@ -14,9 +14,9 @@
     } catch (_) {}
 })();
 </script>
-    <link rel="stylesheet" href="/static/style.css?v=1.3.0b5">
+    <link rel="stylesheet" href="/static/style.css?v=4.0.0-ballistic">
     <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
 
@@ -82,105 +82,158 @@
     <div class="system-status" id="sysStatus">
         <button class="theme-toggle" onclick="toggleTheme()" title="Toggle theme">◑</button>
         <button class="theme-toggle" onclick="logout()" title="Log out" style="font-size:14px">⏻</button>
+        <button class="sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" title="Menu">☰</button>
         <span class="status-dot" id="statusDot"></span>
         <span id="statusText">CONNECTING...</span>
     </div>
 </header>
 
-<!-- ═══ Nav ═══ -->
-<nav class="nav-tabs" id="navTabs">
-    <button class="nav-tab active" data-page="status">[STATUS]</button>
-    <button class="nav-tab" data-page="providers">[PROVIDERS]</button>
-    <button class="nav-tab" data-page="tiers">[TIERS]</button>
-    <button class="nav-tab" data-page="catalog">[CATALOG]</button>
-    <div class="nav-more-wrap">
-        <button class="nav-tab nav-more-btn" onclick="toggleNavMenu()" title="More">≡</button>
-        <div class="nav-more-menu" id="navMoreMenu" style="display:none">
-            <button class="nav-tab" data-page="settings">[⚙ SETTINGS]</button>
-            <button class="nav-tab" data-page="logs">[LOGS]</button>
-            <button class="nav-tab" data-page="inspect">[INSPECT]</button>
-            <button class="nav-tab" data-page="leaderboard">[LEADERBOARD]</button>
-            <button class="nav-tab" data-page="config">[CONFIG]</button>
+<!-- ═══ App Shell ═══ -->
+<div class="app-shell">
+
+<!-- ═══ Sidebar ═══ -->
+<aside class="sidebar" id="sidebar">
+    <nav class="sidebar-nav" id="navTabs">
+        <div class="sidebar-group">
+            <div class="sidebar-group-label">Primary</div>
+            <button class="nav-tab sidebar-item active" data-page="status">
+                <span class="sidebar-icon">●</span>
+                <span class="sidebar-label">Status</span>
+            </button>
+            <button class="nav-tab sidebar-item" data-page="providers">
+                <span class="sidebar-icon">◇</span>
+                <span class="sidebar-label">Providers</span>
+            </button>
+            <button class="nav-tab sidebar-item" data-page="tiers">
+                <span class="sidebar-icon">≡</span>
+                <span class="sidebar-label">Tiers</span>
+            </button>
+            <button class="nav-tab sidebar-item" data-page="catalog">
+                <span class="sidebar-icon">▤</span>
+                <span class="sidebar-label">Catalog</span>
+            </button>
         </div>
-    </div>
-</nav>
+        <div class="sidebar-group">
+            <div class="sidebar-group-label">System</div>
+            <button class="nav-tab sidebar-item" data-page="logs">
+                <span class="sidebar-icon">📋</span>
+                <span class="sidebar-label">Logs</span>
+            </button>
+            <button class="nav-tab sidebar-item" data-page="inspect">
+                <span class="sidebar-icon">🔍</span>
+                <span class="sidebar-label">Inspect</span>
+            </button>
+            <button class="nav-tab sidebar-item" data-page="leaderboard">
+                <span class="sidebar-icon">🏆</span>
+                <span class="sidebar-label">Leaderboard</span>
+            </button>
+            <button class="nav-tab sidebar-item" data-page="config">
+                <span class="sidebar-icon">⚙</span>
+                <span class="sidebar-label">Config</span>
+            </button>
+            <button class="nav-tab sidebar-item" data-page="settings">
+                <span class="sidebar-icon">🔐</span>
+                <span class="sidebar-label">Settings</span>
+            </button>
+        </div>
+    </nav>
+</aside>
+
+<!-- ═══ Sidebar Backdrop (mobile) ═══ -->
+<div class="sidebar-backdrop" id="sidebarBackdrop" onclick="toggleSidebar()"></div>
 
 <!-- ═══ Pages ═══ -->
 <main class="content">
 
 <!-- ── STATUS PAGE ── -->
 <section class="page active" id="page-status">
- <div class="stats-grid">
- <div class="stat-card">
- <div class="stat-label">$ REQUESTS</div>
- <div class="stat-value" id="statRequests">--</div>
- </div>
- <div class="stat-card">
- <div class="stat-label">$ COST</div>
- <div class="stat-value" id="statCost">--</div>
- </div>
- <div class="stat-card">
- <div class="stat-label">$ ERROR RATE</div>
- <div class="stat-value" id="statErrors">--</div>
- </div>
- <div class="stat-card">
- <div class="stat-label">$ TOKENS</div>
- <div class="stat-value" id="statTokens">--</div>
- </div>
- </div>
-
- <div class="panel">
- <div class="panel-header">USAGE SUMMARY
- <select class="term-select" style="max-width:200px" onchange="setUsagePeriod(this.value)">
- <option value="today">Today</option>
- <option value="7d" selected>Last 7 Days</option>
- <option value="30d">Last 30 Days</option>
- <option value="all">All Time</option>
- </select>
- </div>
- <div class="stats-grid">
- <div class="stat-card">
- <div class="stat-label">$ TOTAL TOKENS</div>
- <div class="stat-value" id="usageTokens">--</div>
- </div>
- <div class="stat-card">
- <div class="stat-label">$ PROMPT TOKENS</div>
- <div class="stat-value" id="usagePrompt">--</div>
- </div>
- <div class="stat-card">
- <div class="stat-label">$ COMPLETION TOKENS</div>
- <div class="stat-value" id="usageCompletion">--</div>
- </div>
-
- </div>
- </div>
-
-    <div class="panel">
-        <div class="panel-header">PROVIDER HEALTH</div>
-        <div class="table-wrap">
-            <table class="term-table" id="healthTable">
-                <thead>
-                    <tr>
-                        <th>PROVIDER</th>
-                        <th>STATUS</th>
-                        <th>REQUESTS</th>
-                        <th>FAILURES</th>
-                        <th>LAST ERROR</th>
-                    </tr>
-                </thead>
-                <tbody id="healthBody">
-                    <tr><td colspan="5" class="muted">Loading...</td></tr>
-                </tbody>
-            </table>
+    <div class="status-hero">
+        <div>
+            <div class="eyebrow">FLLMINGO CONTROL PLANE</div>
+            <h1>Route intelligence, live.</h1>
+            <p>Minimal command center for providers, tiers, usage, and request flow.</p>
+        </div>
+        <div class="hero-orb" aria-hidden="true">
+            <span></span><span></span><span></span>
         </div>
     </div>
 
-    <div class="panel">
-        <div class="panel-header">LIVE ACTIVITY
-            <span class="live-badge" id="liveBadge">● LIVE</span>
+    <!-- KPI Strip -->
+    <div class="stats-grid">
+        <div class="stat-card">
+            <div class="stat-label">Requests</div>
+            <div class="stat-value" id="statRequests">--</div>
         </div>
-        <div class="log-stream" id="liveStream">
-            <div class="log-line muted">$ awaiting data...</div>
+        <div class="stat-card">
+            <div class="stat-label">Cost</div>
+            <div class="stat-value" id="statCost">--</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Error Rate</div>
+            <div class="stat-value" id="statErrors">--</div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-label">Tokens</div>
+            <div class="stat-value" id="statTokens">--</div>
+        </div>
+    </div>
+
+    <!-- Control Room: Health | Live -->
+    <div class="status-layout">
+        <div class="panel">
+            <div class="panel-header">Provider Health</div>
+            <div class="table-wrap">
+                <table class="term-table" id="healthTable">
+                    <thead>
+                        <tr>
+                            <th>PROVIDER</th>
+                            <th>STATUS</th>
+                            <th>REQ</th>
+                            <th>FAIL</th>
+                            <th>LAST ERROR</th>
+                        </tr>
+                    </thead>
+                    <tbody id="healthBody">
+                        <tr><td colspan="5" class="muted">Loading...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="panel live-panel">
+            <div class="panel-header">
+                Live Activity
+                <span class="live-badge" id="liveBadge">● LIVE</span>
+            </div>
+            <div class="log-stream" id="liveStream">
+                <div class="log-line muted">$ awaiting data...</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Usage Summary (secondary) -->
+    <div class="panel">
+        <div class="panel-header">Usage Summary
+            <select class="term-select" style="max-width:200px" onchange="setUsagePeriod(this.value)">
+                <option value="today">Today</option>
+                <option value="7d" selected>Last 7 Days</option>
+                <option value="30d">Last 30 Days</option>
+                <option value="all">All Time</option>
+            </select>
+        </div>
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-label">Total Tokens</div>
+                <div class="stat-value" id="usageTokens">--</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Prompt Tokens</div>
+                <div class="stat-value" id="usagePrompt">--</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-label">Completion Tokens</div>
+                <div class="stat-value" id="usageCompletion">--</div>
+            </div>
         </div>
     </div>
 </section>
@@ -292,7 +345,7 @@
                 <select id="addModelSelect" class="term-select">
                     <option value="">-- select provider first --</option>
                 </select>
-                <button class="term-btn" style="margin-top:12px;width:100%" onclick="addModelToTier()">[ADD]</button>
+                <inputid="addModelCustom"class="term-input"placeholder="… or type a custom model id (e.g. faceswap/qwen3.7-max)"style="margin-top:6px;width:100%;padding:6px 8px;background:var(--bg-panel);color:var(--white);border:1px solid var(--border);font-family:var(--mono);font-size:12px"><buttonclass="term-btn"style="margin-top:12px;width:100%"onclick="addModelToTier()">[ADD]</button>
             </div>
         </div>
     </div>
@@ -863,6 +916,8 @@
 </div>
 </main>
 
+</div><!-- /.app-shell -->
+
 <!-- ═══ Bottom Nav (mobile) ═══ -->
 <nav class="bottom-nav" id="bottomNav">
     <button class="bn-tab active" data-page="status">STATUS</button>
@@ -877,7 +932,7 @@
 
 </div><!-- /#app -->
 
-<script src="/static/app.js?v=1.3.0b3"></script>
+<script src="/static/app.js?v=4.0.0-ballistic"></script>
 
 <!-- Generate Key Modal (top-level for proper z-index) -->
 <div class="modal-overlay" id="generateKeyModal" style="display:none">

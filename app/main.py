@@ -103,6 +103,9 @@ async def lifespan(app: FastAPI):
     _http_client = httpx.AsyncClient(
         timeout=httpx.Timeout(connect=10, read=120, write=10, pool=5),
         limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+        headers={
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        },
     )
     # Start config watcher
     watcher = asyncio.create_task(watch_config())
@@ -1201,7 +1204,16 @@ async def api_catalog(
 
         async def fetch_provider(name, pcfg):
             endpoint = pcfg.get("endpoint", "").rstrip("/")
-            key = pcfg.get("key", "")
+            # Multi-key support: collect all keys for this provider.
+            # `keys` (list) takes priority; fall back to single `key`.
+            all_keys: list[str] = []
+            if pcfg.get("keys"):
+                all_keys = [k for k in pcfg["keys"] if k]  # filter empties
+            if not all_keys and pcfg.get("key"):
+                all_keys = [pcfg["key"]]
+            if not all_keys:
+                return  # no keys — nothing to fetch
+
             # Build local pricing lookup for this provider
             local_models = (cfg.get("providers", {}).get(name, {}).get("models", {}) or {})
             pricing_lookup = {}
@@ -1211,74 +1223,86 @@ async def api_catalog(
                         "input_price": mcfg.get("cost_per_1k_input"),
                         "output_price": mcfg.get("cost_per_1k_output"),
                     }
-            try:
-                req_headers = {}
-                if key:
-                    req_headers["Authorization"] = f"Bearer {key}"
-                resp = await _http_client.get(
-                    f"{endpoint}/models",
-                    headers=req_headers,
-                    timeout=15,
-                )
-                if resp.status_code == 200:
-                    raw = resp.json()
-                    models = raw.get("data", []) if isinstance(raw, dict) else []
-                    for m in models:
-                        mid = m.get("id", "")
-                        # Extract extended metadata
-                        max_ctx = (
-                            m.get("max_context_length")
-                            or m.get("context_length")
-                            or m.get("max_tokens")
-                        )
-                        max_out = (
-                            m.get("max_output_tokens")
-                            or m.get("max_completion_tokens")
-                        )
-                        local_pricing = pricing_lookup.get(mid, {})
-                        # Pricing: prefer provider-supplied, fall back to local config
-                        provider_pricing = m.get("pricing") or {}
-                        input_price = local_pricing.get("input_price")
-                        output_price = local_pricing.get("output_price")
-                        # OpenRouter exposes per-token prices as strings
-                        if input_price is None and provider_pricing.get("prompt"):
-                            try:
-                                input_price = float(provider_pricing["prompt"]) * 1000
-                            except (ValueError, TypeError):
-                                pass
-                        if output_price is None and provider_pricing.get("completion"):
-                            try:
-                                output_price = float(provider_pricing["completion"]) * 1000
-                            except (ValueError, TypeError):
-                                pass
-                        all_models.append({
-                            "id": mid,
-                            "provider": name,
-                            "in_tier": f"{name}:{mid}" in tier_models,
-                            "object": m.get("object", "model"),
-                            "created": m.get("created"),
-                            "owned_by": m.get("owned_by", name),
-                            "name": m.get("name"),
-                            "description": m.get("description"),
-                            "max_context_length": max_ctx,
-                            "max_output_tokens": max_out,
-                            "supported_parameters": m.get("supported_parameters", []),
-                            "input_price": input_price,
-                            "output_price": output_price,
-                            "architecture": m.get("architecture"),
-                            "top_provider": m.get("top_provider"),
-                            "modality": (m.get("architecture") or {}).get("modality") if isinstance(m.get("architecture"), dict) else None,
-                            "input_modalities": (m.get("architecture") or {}).get("input_modalities") if isinstance(m.get("architecture"), dict) else None,
-                            "tokenizer": (m.get("architecture") or {}).get("tokenizer") if isinstance(m.get("architecture"), dict) else None,
-                            "instruct_type": (m.get("architecture") or {}).get("instruct_type") if isinstance(m.get("architecture"), dict) else None,
-                            "pricing_raw": provider_pricing or None,
-                            "hugging_face_id": m.get("hugging_face_id"),
-                            "per_request_limits": m.get("per_request_limits"),
-                            "canonical_slug": m.get("canonical_slug"),
-                            "deprecated": m.get("deprecated"),
-                        })
-            except Exception as e:
-                logger.warning("Catalog fetch failed for %s: %s", name, e)
+
+            # Fetch /v1/models with EACH key, merging results.
+            # Different keys may unlock different model groups on distributors
+            # like New API (e.g. futureppo where group A has gpt-4o and group B
+            # has gemini models). We tag each model with _api_key so the engine
+            # knows which key to use when routing to it.
+            seen_model_ids: set[str] = set()
+            for api_key in all_keys:
+                try:
+                    req_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
+                    if api_key:
+                        req_headers["Authorization"] = f"Bearer {api_key}"
+                    resp = await _http_client.get(
+                        f"{endpoint}/models",
+                        headers=req_headers,
+                        timeout=15,
+                    )
+                    if resp.status_code == 200:
+                        raw = resp.json()
+                        models = raw.get("data", []) if isinstance(raw, dict) else []
+                        for m in models:
+                            mid = m.get("id", "")
+                            if not mid or mid in seen_model_ids:
+                                continue
+                            seen_model_ids.add(mid)
+                            # Extract extended metadata
+                            max_ctx = (
+                                m.get("max_context_length")
+                                or m.get("context_length")
+                                or m.get("max_tokens")
+                            )
+                            max_out = (
+                                m.get("max_output_tokens")
+                                or m.get("max_completion_tokens")
+                            )
+                            local_pricing = pricing_lookup.get(mid, {})
+                            # Pricing: prefer provider-supplied, fall back to local config
+                            provider_pricing = m.get("pricing") or {}
+                            input_price = local_pricing.get("input_price")
+                            output_price = local_pricing.get("output_price")
+                            # OpenRouter exposes per-token prices as strings
+                            if input_price is None and provider_pricing.get("prompt"):
+                                try:
+                                    input_price = float(provider_pricing["prompt"]) * 1000
+                                except (ValueError, TypeError):
+                                    pass
+                            if output_price is None and provider_pricing.get("completion"):
+                                try:
+                                    output_price = float(provider_pricing["completion"]) * 1000
+                                except (ValueError, TypeError):
+                                    pass
+                            all_models.append({
+                                "id": mid,
+                                "provider": name,
+                                "in_tier": f"{name}:{mid}" in tier_models,
+                                "object": m.get("object", "model"),
+                                "created": m.get("created"),
+                                "owned_by": m.get("owned_by", name),
+                                "name": m.get("name"),
+                                "description": m.get("description"),
+                                "max_context_length": max_ctx,
+                                "max_output_tokens": max_out,
+                                "supported_parameters": m.get("supported_parameters", []),
+                                "input_price": input_price,
+                                "output_price": output_price,
+                                "architecture": m.get("architecture"),
+                                "top_provider": m.get("top_provider"),
+                                "modality": (m.get("architecture") or {}).get("modality") if isinstance(m.get("architecture"), dict) else None,
+                                "input_modalities": (m.get("architecture") or {}).get("input_modalities") if isinstance(m.get("architecture"), dict) else None,
+                                "tokenizer": (m.get("architecture") or {}).get("tokenizer") if isinstance(m.get("architecture"), dict) else None,
+                                "instruct_type": (m.get("architecture") or {}).get("instruct_type") if isinstance(m.get("architecture"), dict) else None,
+                                "pricing_raw": provider_pricing or None,
+                                "hugging_face_id": m.get("hugging_face_id"),
+                                "per_request_limits": m.get("per_request_limits"),
+                                "canonical_slug": m.get("canonical_slug"),
+                                "deprecated": m.get("deprecated"),
+                                "_api_key": api_key,
+                            })
+                except Exception as e:
+                    logger.warning("Catalog fetch failed for %s (key ...%s): %s", name, api_key[-4:], e)
 
         tasks = [fetch_provider(n, p) for n, p in cfg.get("providers", {}).items()]
         await asyncio.gather(*tasks)
@@ -1966,7 +1990,7 @@ async def _probe_one(name: str, pcfg: dict):
         return
     try:
         if _http_client:
-            probe_headers = {}
+            probe_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
             if key:
                 probe_headers["Authorization"] = f"Bearer {key}"
             resp = await _http_client.get(
