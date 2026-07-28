@@ -89,13 +89,23 @@ def get_provider_config(provider_name: str) -> dict[str, Any] | None:
 
 
 def get_model_config(provider_name: str, model: str) -> dict[str, Any]:
-    """Get per-model config (strip_params, cost) for a provider+model."""
+    """Get per-model config (strip_params, cost) for a provider+model.
+
+    Wildcard config acts as provider-level defaults. Exact model entries override
+    only the keys they specify instead of replacing the wildcard entirely. This
+    matters for flags like supports_tools=false on OpenAI-compatible bridges
+    (e.g. googleLMAO/RumoTouchy) where many exact models share the same shim
+    behavior.
+    """
     provider = get_provider_config(provider_name)
     if not provider:
         return {"strip_params": [], "cost_per_1k_input": 0, "cost_per_1k_output": 0}
     models = provider.get("models", {})
-    # Exact match first, then wildcard
-    return models.get(model) or models.get("*") or {
+    wildcard = models.get("*") or {}
+    exact = models.get(model) or {}
+    if wildcard or exact:
+        return {**wildcard, **exact}
+    return {
         "strip_params": [],
         "cost_per_1k_input": 0,
         "cost_per_1k_output": 0,
@@ -187,6 +197,189 @@ def resolve_direct_alias(model_field: str) -> dict | None:
         max_retries = 2
     max_retries = max(0, min(max_retries, 10))  # clamp 0..10
     return {"provider": provider, "model": model, "max_retries": max_retries}
+
+USER_AGENT_PRESETS: dict[str, str] = {
+    "fllmingo": "FLLMingo/1.0 (LLM-Router)",
+    "claude_code": "claude-code/0.2.29 (node/v20.18.0; darwin-arm64)",
+    "roo_code": "Roo-Code/3.0.0",
+    "codex": "codex-cli/0.1.0",
+    "cursor": "Cursor/0.45.11 (Windows_NT 10.0.22631; x64)",
+    "cline": "Cline/3.0.0",
+    "aider": "aider/0.72.0",
+    "continue": "continue/0.9.0",
+    "windsurf": "Windsurf/1.0.0",
+    "openhands": "OpenHands/0.14.0",
+    "goose": "goose/1.0.0",
+    "chrome": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "httpx": "python-httpx/0.27.0",
+}
+
+# Supplementary header profiles for each preset to make requests look authentic
+HEADER_PROFILES: dict[str, dict[str, str]] = {
+    "fllmingo": {
+        "User-Agent": "FLLMingo/1.0 (LLM-Router)",
+        "Accept": "application/json",
+    },
+    "claude_code": {
+        "User-Agent": "claude-code/0.2.29 (node/v20.18.0; darwin-arm64)",
+        "anthropic-version": "2023-06-01",
+        "x-stainless-lang": "js",
+        "x-stainless-package-version": "0.2.29",
+        "x-stainless-os": "MacOS",
+        "x-stainless-arch": "arm64",
+        "x-stainless-runtime": "node",
+        "x-stainless-runtime-version": "v20.18.0",
+    },
+    "cursor": {
+        "User-Agent": "Cursor/0.45.11 (Windows_NT 10.0.22631; x64)",
+        "x-cursor-client-version": "0.45.11",
+        "x-stainless-lang": "js",
+        "x-stainless-package-version": "0.45.11",
+        "x-stainless-os": "Windows",
+        "x-stainless-arch": "x64",
+        "x-stainless-runtime": "node",
+        "x-stainless-runtime-version": "v20.11.1",
+    },
+    "roo_code": {
+        "User-Agent": "Roo-Code/3.0.0",
+        "x-stainless-lang": "js",
+        "x-stainless-package-version": "3.0.0",
+        "x-stainless-os": "Linux",
+        "x-stainless-arch": "x64",
+        "x-stainless-runtime": "node",
+        "x-stainless-runtime-version": "v20.15.0",
+    },
+    "cline": {
+        "User-Agent": "Cline/3.0.0",
+        "x-stainless-lang": "js",
+        "x-stainless-package-version": "3.0.0",
+        "x-stainless-os": "Linux",
+        "x-stainless-arch": "x64",
+        "x-stainless-runtime": "node",
+        "x-stainless-runtime-version": "v20.15.0",
+    },
+    "aider": {
+        "User-Agent": "aider/0.72.0",
+        "x-stainless-lang": "python",
+        "x-stainless-package-version": "0.72.0",
+        "x-stainless-os": "Linux",
+        "x-stainless-arch": "x86_64",
+        "x-stainless-runtime": "CPython",
+        "x-stainless-runtime-version": "3.11.8",
+    },
+    "codex": {
+        "User-Agent": "codex-cli/0.1.0",
+        "x-stainless-lang": "python",
+        "x-stainless-package-version": "0.1.0",
+        "x-stainless-os": "Linux",
+        "x-stainless-arch": "x86_64",
+        "x-stainless-runtime": "CPython",
+        "x-stainless-runtime-version": "3.11.8",
+        "x-stainless-async": "true",
+    },
+    "continue": {
+        "User-Agent": "continue/0.9.0",
+        "x-stainless-lang": "js",
+        "x-stainless-package-version": "0.9.0",
+        "x-stainless-os": "Windows",
+        "x-stainless-arch": "x64",
+        "x-stainless-runtime": "node",
+        "x-stainless-runtime-version": "v20.11.1",
+    },
+    "windsurf": {
+        "User-Agent": "Windsurf/1.0.0",
+        "x-client-name": "windsurf",
+        "x-client-version": "1.0.0",
+        "x-stainless-lang": "js",
+        "x-stainless-package-version": "1.0.0",
+        "x-stainless-os": "Windows",
+        "x-stainless-arch": "x64",
+        "x-stainless-runtime": "node",
+        "x-stainless-runtime-version": "v20.11.1",
+    },
+    "openhands": {
+        "User-Agent": "OpenHands/0.14.0",
+        "x-stainless-lang": "python",
+        "x-stainless-package-version": "0.14.0",
+        "x-stainless-os": "Linux",
+        "x-stainless-arch": "x86_64",
+        "x-stainless-runtime": "CPython",
+        "x-stainless-runtime-version": "3.11.8",
+    },
+    "goose": {
+        "User-Agent": "goose/1.0.0",
+        "x-stainless-lang": "python",
+        "x-stainless-package-version": "1.0.0",
+        "x-stainless-os": "Linux",
+        "x-stainless-arch": "x86_64",
+        "x-stainless-runtime": "CPython",
+        "x-stainless-runtime-version": "3.11.8",
+    },
+    "chrome": {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/event-stream, */*",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Sec-Ch-Ua": '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+        "Sec-Ch-Ua-Mobile": "?0",
+        "Sec-Ch-Ua-Platform": '"Windows"',
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "cross-site",
+    },
+    "httpx": {
+        "User-Agent": "python-httpx/0.27.0",
+        "Accept": "*/*",
+        "Accept-Encoding": "gzip, deflate",
+    },
+}
+
+
+def get_user_agent_config() -> dict[str, Any]:
+    """Return global user_agent config dict: {mode, custom_value}."""
+    cfg = get_config()
+    ua = cfg.get("user_agent", {})
+    if not isinstance(ua, dict):
+        return {"mode": "fllmingo", "custom_value": ""}
+    return {
+        "mode": str(ua.get("mode", "fllmingo")),
+        "custom_value": str(ua.get("custom_value", "")),
+    }
+
+
+def resolve_headers(incoming_user_agent: str | None = None) -> dict[str, str]:
+    """Resolve full outgoing request headers for the selected harness mode.
+    
+    Returns a dict of header key-value pairs matching the target client fingerprint.
+    """
+    ua_cfg = get_user_agent_config()
+    mode = ua_cfg.get("mode", "fllmingo")
+    
+    headers = {"Content-Type": "application/json"}
+    
+    if mode == "passthrough":
+        if incoming_user_agent and incoming_user_agent.strip():
+            headers["User-Agent"] = incoming_user_agent.strip()
+        else:
+            headers["User-Agent"] = USER_AGENT_PRESETS["fllmingo"]
+    elif mode == "custom":
+        custom_val = ua_cfg.get("custom_value", "").strip()
+        headers["User-Agent"] = custom_val if custom_val else USER_AGENT_PRESETS["fllmingo"]
+    elif mode in HEADER_PROFILES:
+        # Use full header profile for this harness
+        headers.update(HEADER_PROFILES[mode])
+    elif mode in USER_AGENT_PRESETS:
+        headers["User-Agent"] = USER_AGENT_PRESETS[mode]
+    else:
+        headers["User-Agent"] = USER_AGENT_PRESETS.get("fllmingo", "FLLMingo/1.0")
+        
+    return headers
+
+
+def resolve_user_agent(incoming_user_agent: str | None = None) -> str:
+    """Resolve the outgoing User-Agent string based on current mode."""
+    headers = resolve_headers(incoming_user_agent)
+    return headers.get("User-Agent", USER_AGENT_PRESETS["fllmingo"])
+
 
 async def watch_config(interval: float = 2.0):
     """Poll config file for changes (lightweight alternative to watchfiles)."""

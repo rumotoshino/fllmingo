@@ -12,7 +12,7 @@ from typing import Any, AsyncGenerator
 import httpx
 
 from . import database as db
-from .config import get_config, resolve_tier, resolve_direct_alias, get_provider_config, get_passthrough_config
+from .config import get_config, resolve_tier, resolve_direct_alias, get_provider_config, get_passthrough_config, resolve_user_agent, resolve_headers
 from .sanitizer import sanitize_for_model, auto_strip_on_400
 from .responses_translator import (
     needs_responses_api,
@@ -53,6 +53,40 @@ async def _check_budget() -> tuple[bool, float, float]:
     return used >= daily_limit, used, daily_limit
 
 
+_key_indices: dict[str, int] = {}
+_disabled_keys: set[str] = set()
+
+
+def mark_key_disabled(key: str):
+    """Mark an API key as disabled/unauthorized so round-robin skips it."""
+    if key:
+        _disabled_keys.add(key)
+
+
+def clear_disabled_keys():
+    """Clear all in-memory blacklisted keys."""
+    _disabled_keys.clear()
+
+
+def get_disabled_keys() -> list[str]:
+    """Return list of currently blacklisted keys."""
+    return list(_disabled_keys)
+
+
+def get_next_key_for_provider(provider_name: str, provider_cfg: dict[str, Any], keys_list: list[str] | None = None) -> str:
+    """Return the next key in round-robin order for multi-key providers, skipping disabled keys."""
+    raw_keys = keys_list or [k for k in provider_cfg.get("keys", []) if k]
+    active_keys = [k for k in raw_keys if k not in _disabled_keys]
+    if not active_keys:
+        active_keys = raw_keys  # fallback if all marked disabled
+    if not active_keys:
+        return provider_cfg.get("key", "")
+    idx = _key_indices.get(provider_name, 0)
+    key = active_keys[idx % len(active_keys)]
+    _key_indices[provider_name] = idx + 1
+    return key
+
+
 async def _forward_to_provider(
     client: httpx.AsyncClient,
     provider_name: str,
@@ -62,24 +96,37 @@ async def _forward_to_provider(
     *,
     strip_applied: list[str] | None = None,
     api_key_override: str | None = None,
+    api_keys_override: list[str] | None = None,
+    incoming_user_agent: str | None = None,
 ) -> tuple[int, dict[str, Any] | bytes, str]:
     """Send request to a provider. Returns (status_code, response_data, error_msg).
     
     For streaming requests, returns (200, raw_bytes, "") and the caller handles SSE.
     For non-streaming, returns parsed JSON.
 
-    api_key_override: when set, uses this key instead of the provider's default
-    `key`. Used for multi-key providers where different keys unlock different
-    upstream model groups (e.g. New API distributors).
+    api_key_override: when set, uses this specific key instead of provider default/pool.
+    api_keys_override: list of keys that unlock this model group (selected round-robin).
     """
     endpoint = provider_cfg["endpoint"].rstrip("/")
-    api_key = api_key_override or provider_cfg.get("key", "")
+    if api_key_override:
+        api_key = api_key_override
+    elif api_keys_override:
+        api_key = get_next_key_for_provider(provider_name, provider_cfg, keys_list=api_keys_override)
+    else:
+        api_key = get_next_key_for_provider(provider_name, provider_cfg)
+
     timeout = provider_cfg.get("timeout", 60)
 
-    headers = {
-        "Content-Type": "application/json",
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    }
+    # Resolve Headers & User-Agent: provider-level override > full harness fingerprint profile
+    provider_ua = provider_cfg.get("user_agent")
+    if provider_ua:
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": str(provider_ua),
+        }
+    else:
+        headers = resolve_headers(incoming_user_agent)
+
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
 
@@ -103,6 +150,12 @@ async def _forward_to_provider(
     # ── Generic Role Rewrite ──
     from .role_rewrite import rewrite_roles_for_provider
     payload = rewrite_roles_for_provider(payload, provider_name)
+
+    # ── Content Filter Bypass (homoglyph + ZWS obfuscation) ──
+    from .obfuscator import obfuscate_payload
+    payload, obfuscated_msgs = obfuscate_payload(payload, provider_name)
+    if obfuscated_msgs and strip_applied is not None:
+        strip_applied.append(f"obfuscate({','.join(obfuscated_msgs)})")
 
     # Override the model name in the payload
     body = {**payload, "model": model}
@@ -162,6 +215,8 @@ async def _forward_to_provider(
                     logger.exception("Reactive responses-upgrade failed (stream) for %s", provider_name)
                     return 500, b"", str(e)
 
+            if resp.status_code in (401, 403):
+                mark_key_disabled(api_key)
             return resp.status_code, text, f"HTTP {resp.status_code}: {text[:200]}"
 
         resp = await client.post(url, json=body, headers=headers, timeout=timeout)
@@ -211,6 +266,8 @@ async def _forward_to_provider(
                 logger.exception("Reactive responses-upgrade failed (non-stream) for %s", provider_name)
                 return 500, b"", str(e)
 
+        if resp.status_code in (401, 403):
+            mark_key_disabled(api_key)
         return resp.status_code, resp.text, f"HTTP {resp.status_code}: {resp.text[:200]}"
     except httpx.TimeoutException:
         return 504, b"", f"Timeout after {timeout}s"
@@ -283,73 +340,57 @@ class _ToolShimStreamAdapter:
         final_usage = None
 
         async for raw in self._resp.aiter_bytes():
-            buffer += raw.decode("utf-8", errors="replace")
-            while "\n" in buffer:
-                line, buffer = buffer.split("\n", 1)
-                line = line.rstrip("\r")
-                if not line:
-                    continue
-                if not line.startswith("data: "):
-                    continue
-                data_str = line[6:]
-                if data_str == "[DONE]":
-                    continue
+            async for raw in self._resp.aiter_bytes():
+                buffer += raw.decode("utf-8", errors="replace")
+                while "\n" in buffer:
+                    line, buffer = buffer.split("\n", 1)
+                    line = line.rstrip("\r")
+                    if not line:
+                        continue
+                    if not line.startswith("data: "):
+                        continue
+                    data_str = line[6:]
+                    if data_str == "[DONE]":
+                        continue
 
-                try:
-                    evt = json.loads(data_str)
-                except json.JSONDecodeError:
-                    continue
+                    try:
+                        evt = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
 
-                usage = evt.get("usage")
-                if usage:
-                    final_usage = usage
+                    usage = evt.get("usage")
+                    if usage:
+                        final_usage = usage
 
-                choices = evt.get("choices") or []
-                if not choices:
-                    continue
-                delta = choices[0].get("delta") or {}
-                content = delta.get("content") or ""
+                    choices = evt.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    content = delta.get("content") or ""
 
-                if content:
-                    full_text += content
-                    # Run parse_marker_buffer to scan for newly completed markers
-                    # done=False because stream is ongoing
-                    tool_calls, remaining = parse_marker_buffer(full_text, done=False, tool_idx=tool_idx)
-                    if tool_calls:
-                        # Some markers completed! We yield them as SSE chunks.
-                        for tc_delta in tool_calls:
-                            chunk = {
-                                "choices": [{
-                                    "index": 0,
-                                    "delta": tc_delta,
-                                    "finish_reason": None
-                                }]
-                            }
-                            yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
-                            tool_idx += 1
-                        # Update full_text to contain only the unconsumed/unparsed residue
-                        full_text = remaining
+                    if content:
+                        full_text += content
+                        # Run parse_marker_buffer to scan for newly completed markers
+                        # done=False because stream is ongoing
+                        tool_calls, remaining = parse_marker_buffer(full_text, done=False, tool_idx=tool_idx)
+                        if tool_calls:
+                            # Some markers completed! We yield them as SSE chunks.
+                            for tc_delta in tool_calls:
+                                chunk = {
+                                    "choices": [{
+                                        "index": 0,
+                                        "delta": tc_delta,
+                                        "finish_reason": None
+                                    }]
+                                }
+                                yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
+                                tool_idx += 1
+                            full_text = remaining
 
-        # End of stream reached. Flush any remaining markers
-        tool_calls, remaining = parse_marker_buffer(full_text, done=True, tool_idx=tool_idx)
-        if tool_calls:
-            for tc_delta in tool_calls:
-                chunk = {
-                    "choices": [{
-                        "index": 0,
-                        "delta": tc_delta,
-                        "finish_reason": None
-                    }]
-                }
-                yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
-                tool_idx += 1
-            full_text = remaining
-
-        # If we didn't find any markers with parse_marker_buffer, fallback regex scanner
-        if tool_idx == 0:
-            fb = fallback_extract_tools(full_text, start_idx=0)
-            if fb:
-                for tc_delta in fb:
+            # End of stream reached. Flush any remaining markers
+            tool_calls, remaining = parse_marker_buffer(full_text, done=True, tool_idx=tool_idx)
+            if tool_calls:
+                for tc_delta in tool_calls:
                     chunk = {
                         "choices": [{
                             "index": 0,
@@ -359,33 +400,49 @@ class _ToolShimStreamAdapter:
                     }
                     yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
                     tool_idx += 1
-            else:
-                # No tools found at all. It's a plain text response!
-                # We yield the final content as a single content chunk.
-                final_content = extract_final_content(full_text)
-                if final_content:
-                    chunk = {
-                        "choices": [{
-                            "index": 0,
-                            "delta": {"content": final_content},
-                            "finish_reason": None
-                        }]
-                    }
-                    yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
+                full_text = remaining
 
-        # Emit the final finish_reason and usage
-        finish_reason = "tool_calls" if tool_idx > 0 else "stop"
-        final_chunk = {
-            "choices": [{
-                "index": 0,
-                "delta": {},
-                "finish_reason": finish_reason
-            }]
-        }
-        if final_usage:
-            final_chunk["usage"] = final_usage
-        yield f"data: {json.dumps(final_chunk)}\n\n".encode("utf-8")
-        yield b"data: [DONE]\n\n"
+            # If we didn't find any markers with parse_marker_buffer, fallback regex scanner
+            if tool_idx == 0:
+                fb = fallback_extract_tools(full_text, start_idx=0)
+                if fb:
+                    for tc_delta in fb:
+                        chunk = {
+                            "choices": [{
+                                "index": 0,
+                                "delta": tc_delta,
+                                "finish_reason": None
+                            }]
+                        }
+                        yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
+                        tool_idx += 1
+
+            # Always extract and yield any final/remaining conversational text, even if tools were found.
+            # This prevents intro/outro text from being swallowed when tools are called.
+            final_content = extract_final_content(full_text)
+            if final_content:
+                chunk = {
+                    "choices": [{
+                        "index": 0,
+                        "delta": {"content": final_content},
+                        "finish_reason": None
+                    }]
+                }
+                yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
+
+            # Emit the final finish_reason and usage
+            finish_reason = "tool_calls" if tool_idx > 0 else "stop"
+            final_chunk = {
+                "choices": [{
+                    "index": 0,
+                    "delta": {},
+                    "finish_reason": finish_reason
+                }]
+            }
+            if final_usage:
+                final_chunk["usage"] = final_usage
+            yield f"data: {json.dumps(final_chunk)}\n\n".encode("utf-8")
+            yield b"data: [DONE]\n\n"
 
     async def aclose(self):
         await self._resp.aclose()
@@ -401,6 +458,8 @@ async def _retry_with_backoff(
     strip_applied: list,
     max_attempts: int = 3,
     api_key_override: str | None = None,
+    api_keys_override: list[str] | None = None,
+    incoming_user_agent: str | None = None,
 ) -> tuple[int, Any, str]:
     """Retry a provider call with exponential backoff on 5xx/429."""
     last = (0, None, "")
@@ -408,7 +467,10 @@ async def _retry_with_backoff(
     for attempt in range(max_attempts):
         status, response, error = await _forward_to_provider(
             client, prov_name, prov_cfg, model_name, payload,
-            strip_applied=strip_applied, api_key_override=api_key_override,
+            strip_applied=strip_applied,
+            api_key_override=api_key_override,
+            api_keys_override=api_keys_override,
+            incoming_user_agent=incoming_user_agent,
         )
         if status not in (429, 500, 502, 503, 504):
             return status, response, error
@@ -423,6 +485,7 @@ async def _retry_with_backoff(
 async def route_request(
     incoming_payload: dict[str, Any],
     client: httpx.AsyncClient,
+    incoming_user_agent: str | None = None,
 ) -> AsyncGenerator[tuple[str, Any], None]:
     """Main routing logic. Yields SSE chunks for streaming, or final response.
     
@@ -506,12 +569,16 @@ async def route_request(
                 if ns_model is not None:
                     if m["id"] == ns_model:
                         cand = {"provider": m["provider"], "model": ns_model}
-                        if m.get("_api_key"):
+                        if m.get("_api_keys"):
+                            cand["_api_keys"] = m["_api_keys"]
+                        elif m.get("_api_key"):
                             cand["_api_key"] = m["_api_key"]
                         candidates.append(cand)
                 elif m["id"] == incoming_model:
                     cand = {"provider": m["provider"], "model": incoming_model}
-                    if m.get("_api_key"):
+                    if m.get("_api_keys"):
+                        cand["_api_keys"] = m["_api_keys"]
+                    elif m.get("_api_key"):
                         cand["_api_key"] = m["_api_key"]
                     candidates.append(cand)
 
@@ -556,9 +623,10 @@ async def route_request(
         if not prov_cfg:
             continue
 
-        # Multi-key: catalog entries may carry _api_key to use a specific key
-        # that unlocks the model's upstream group. Falls back to provider default.
+        # Multi-key: catalog entries may carry _api_key or _api_keys to use specific key(s)
+        # that unlock the model's upstream group. Falls back to provider default.
         api_key_override = candidate.get("_api_key")
+        api_keys_override = candidate.get("_api_keys")
 
         strip_log: list[str] = []
         # Direct aliases retry on transient failures (5xx/429); tiers fall back.
@@ -568,12 +636,16 @@ async def route_request(
                 incoming_payload, strip_applied=strip_log,
                 max_attempts=max_direct_retries + 1,
                 api_key_override=api_key_override,
+                api_keys_override=api_keys_override,
+                incoming_user_agent=incoming_user_agent,
             )
         else:
             status, response, error = await _forward_to_provider(
                 client, prov_name, prov_cfg, model_name,
                 incoming_payload, strip_applied=strip_log,
                 api_key_override=api_key_override,
+                api_keys_override=api_keys_override,
+                incoming_user_agent=incoming_user_agent,
             )
 
         latency_ms = int((time.monotonic() - start_time) * 1000)
@@ -742,6 +814,7 @@ async def route_request(
                     client, prov_name, prov_cfg, model_name,
                     stripped_payload, strip_applied=strip_log_2,
                     api_key_override=api_key_override,
+                    incoming_user_agent=incoming_user_agent,
                 )
                 if status2 == 200:
                     await db.update_provider_health(prov_name, success=True)

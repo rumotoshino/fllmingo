@@ -197,6 +197,90 @@ async function savePassthrough() {
     } catch (e) { alert(`Failed: ${e.message}`); }
 }
 
+// ─── Settings: User-Agent Harness ───
+let _uaPresets = {};
+let _headerProfiles = {};
+
+async function loadUserAgentSettings() {
+    try {
+        const data = await api('/api/settings/user-agent');
+        _uaPresets = data.presets || {};
+        _headerProfiles = data.header_profiles || {};
+        const sel = document.getElementById('uaPreset');
+        if (sel) {
+            sel.value = data.mode || 'fllmingo';
+        }
+        const customInput = document.getElementById('uaCustomValue');
+        if (customInput) {
+            customInput.value = data.custom_value || '';
+        }
+        onUaPresetChange();
+    } catch (e) {
+        console.error('Failed to load User-Agent settings:', e);
+    }
+}
+
+function onUaPresetChange() {
+    const sel = document.getElementById('uaPreset');
+    const customRow = document.getElementById('uaCustomRow');
+    if (!sel) return;
+    const mode = sel.value;
+    if (customRow) {
+        customRow.style.display = (mode === 'custom') ? 'block' : 'none';
+    }
+    updateUaPreview();
+}
+
+function updateUaPreview() {
+    const sel = document.getElementById('uaPreset');
+    const customInput = document.getElementById('uaCustomValue');
+    const preview = document.getElementById('uaActivePreview');
+    if (!sel || !preview) return;
+
+    const mode = sel.value;
+    let headers = { "Content-Type": "application/json" };
+
+    if (mode === 'passthrough') {
+        preview.textContent = '[Passthrough mode: uses incoming request User-Agent / headers]';
+        return;
+    } else if (mode === 'custom') {
+        const val = customInput ? (customInput.value.trim() || 'FLLMingo/1.0 (LLM-Router)') : 'FLLMingo/1.0 (LLM-Router)';
+        headers["User-Agent"] = val;
+    } else if (_headerProfiles[mode]) {
+        headers = { ...headers, ..._headerProfiles[mode] };
+    } else if (_uaPresets[mode]) {
+        headers["User-Agent"] = _uaPresets[mode];
+    } else {
+        headers["User-Agent"] = 'FLLMingo/1.0 (LLM-Router)';
+    }
+
+    const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}`);
+    preview.textContent = lines.join('\n');
+}
+
+async function saveUserAgentSettings() {
+    const sel = document.getElementById('uaPreset');
+    const customInput = document.getElementById('uaCustomValue');
+    const status = document.getElementById('uaStatus');
+    if (!sel) return;
+
+    const mode = sel.value;
+    const custom_value = customInput ? customInput.value.trim() : '';
+
+    try {
+        if (status) status.innerHTML = '<span class="muted">Saving...</span>';
+        await api('/api/settings/user-agent', {
+            method: 'PUT',
+            body: JSON.stringify({ mode, custom_value })
+        });
+        if (status) status.innerHTML = '<span style="color:var(--color-green,#00ff88)">Saved User-Agent setting!</span>';
+        setTimeout(() => { if (status) status.innerHTML = ''; }, 3000);
+        loadUserAgentSettings();
+    } catch (e) {
+        if (status) status.innerHTML = `<span style="color:var(--color-red,#ff4444)">Error: ${escapeHtml(e.message)}</span>`;
+    }
+}
+
 // ─── Settings: Budget ───
 async function loadBudget() {
     try {
@@ -813,13 +897,15 @@ function switchPage(page) {
  case 'settings':
   loadApiKeys();
   loadIntegrations();
+  loadUserAgentSettings();
   loadPassthroughSettings();
   loadBudget();
   loadLatency();
   loadTemplates();
   loadHealthProbe();
             loadCircuitBreaker();
-  break;
+            loadContentFilterBypass();
+            break;
  }
  if (typeof updateNavMoreState === 'function') updateNavMoreState();
  // Close hamburger menu after a tab is picked
@@ -1088,11 +1174,15 @@ async function loadProviders() {
             const statusBadge = p.status === 'healthy' ? 'badge-online'
                 : p.status === 'quarantined' ? 'badge-offline' : 'badge-degraded';
             const statusLabel = (p.status || 'unknown').toUpperCase();
+            const unquarantineBtn = (p.status === 'quarantined' || p.status === 'degraded' || p.total_failures > 0)
+                ? `<button class="term-btn-sm btn-success" onclick="unquarantineProvider('${escapeAttr(p.name)}')">[UNQUARANTINE / RESET]</button>`
+                : '';
             return `<div class="provider-card">
                 <div class="provider-card-header">
                     <span class="provider-card-name">${escapeHtml(p.name)}</span>
                     <div class="provider-card-actions">
                         <span class="badge ${statusBadge}">${statusLabel}</span>
+                        ${unquarantineBtn}
                         <button class="term-btn-sm" onclick="editProvider('${escapeAttr(p.name)}')">[EDIT]</button>
                         <button class="term-btn-sm btn-danger" onclick="deleteProvider('${escapeAttr(p.name)}')">[DELETE]</button>
                     </div>
@@ -1193,6 +1283,20 @@ async function deleteProvider(name) {
         loadProviders();
     } catch (e) {
         alert(`Error: ${e.message}`);
+    }
+}
+
+async function unquarantineProvider(name) {
+    try {
+        const res = await api('/api/quarantine/reset', {
+            method: 'POST',
+            body: JSON.stringify({ provider: name })
+        });
+        alert(res.message || `Reset quarantine for ${name}`);
+        loadProviders();
+        if (typeof loadStatus === 'function') loadStatus();
+    } catch (e) {
+        alert(`Failed to unquarantine: ${e.message}`);
     }
 }
 
@@ -1970,6 +2074,33 @@ async function renewKey(id) {
         document.getElementById('revealKeyModal').style.display = 'flex';
         loadApiKeys();
     } catch (e) { alert(`Failed: ${e.message}`); }
+}
+
+// ── Content Filter Bypass ──
+async function loadContentFilterBypass() {
+    try {
+        const data = await api('/api/settings/content-filter-bypass');
+        document.getElementById('cfbEnabled').checked = data.enabled;
+        document.getElementById('cfbMode').value = data.mode;
+        document.getElementById('cfbProviders').value = (data.target_providers || []).join(', ');
+    } catch (e) { console.error('cfb load', e); }
+}
+
+async function saveContentFilterBypass() {
+    const providers = document.getElementById('cfbProviders').value
+        .split(',').map(s => s.trim()).filter(Boolean);
+    const payload = {
+        enabled: document.getElementById('cfbEnabled').checked,
+        mode: document.getElementById('cfbMode').value,
+        target_providers: providers,
+    };
+    try {
+        await api('/api/settings/content-filter-bypass', { method: 'PUT', body: JSON.stringify(payload) });
+        document.getElementById('cfbStatus').innerHTML = '<span class="badge-online">✓ Saved</span>';
+        setTimeout(() => { const el = document.getElementById('cfbStatus'); if (el) el.innerHTML = ''; }, 3000);
+    } catch (e) {
+        document.getElementById('cfbStatus').innerHTML = '<span class="badge-offline">✗ ' + escapeHtml(e.message) + '</span>';
+    }
 }
 
 // ── Circuit Breaker ──

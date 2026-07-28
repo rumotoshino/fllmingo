@@ -263,9 +263,22 @@ async def update_provider_health(provider: str, success: bool, error: str = ""):
 
 
 async def cleanup_provider_health(provider: str):
-    """Remove health rows for a deleted provider."""
     db = await get_db()
     await db.execute("DELETE FROM provider_health WHERE provider = ?", (provider,))
+    await db.commit()
+
+
+async def reset_provider_quarantine(provider: str | None = None):
+    db = await get_db()
+    if provider:
+        await db.execute(
+            "UPDATE provider_health SET status='healthy', consecutive_failures=0, quarantined_until=NULL WHERE provider=?",
+            (provider,)
+        )
+    else:
+        await db.execute(
+            "UPDATE provider_health SET status='healthy', consecutive_failures=0, quarantined_until=NULL"
+        )
     await db.commit()
 
 

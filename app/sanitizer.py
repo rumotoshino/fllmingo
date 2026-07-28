@@ -52,6 +52,37 @@ def sanitize_for_model(
     return strip_params(payload, strip_list)
 
 
+def strip_empty_tool_calls(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Remove ``tool_calls: []`` from assistant messages.
+
+    DeepSeek (and likely other strict upstreams) reject assistant messages
+    that carry an empty ``tool_calls`` array with HTTP 400::
+
+        Invalid 'messages[N].tool_calls': empty array. Expected an array
+        with minimum length 1, but got an empty array instead.
+
+    This deletes the key entirely when the value is falsy (``[]`` or ``None``)
+    so the message looks like a plain assistant text turn — which is always
+    valid.  Returns ``(sanitized_payload, list_of_descriptions)``.
+    """
+    body = copy.deepcopy(payload)
+    stripped: list[str] = []
+
+    messages = body.get("messages", [])
+    for i, msg in enumerate(messages):
+        if not isinstance(msg, dict):
+            continue
+        if msg.get("role") != "assistant":
+            continue
+        tc = msg.get("tool_calls")
+        if tc is not None and not tc:  # empty list, None, or other falsy
+            del msg["tool_calls"]
+            stripped.append(f"messages[{i}].tool_calls (was empty)")
+            logger.debug("Stripped empty tool_calls from assistant message %d", i)
+
+    return body, stripped
+
+
 def auto_strip_on_400(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Aggressive strip for retry after a 400 — removes all suspicious params.
 

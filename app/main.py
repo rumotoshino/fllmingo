@@ -103,9 +103,6 @@ async def lifespan(app: FastAPI):
     _http_client = httpx.AsyncClient(
         timeout=httpx.Timeout(connect=10, read=120, write=10, pool=5),
         limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
-        headers={
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        },
     )
     # Start config watcher
     watcher = asyncio.create_task(watch_config())
@@ -125,7 +122,7 @@ async def lifespan(app: FastAPI):
     catalog_warmup = asyncio.create_task(_warm_catalog())
 
     logger.info("╔══════════════════════════════════════════╗")
-    logger.info("║  FLLMingo v1.3.0b6 — [SYSTEM ACTIVE]     ║")
+    logger.info("║  FLLMingo v1.3.0b7 — [SYSTEM ACTIVE]     ║")
     logger.info("╚══════════════════════════════════════════╝")
     yield
     watcher.cancel()
@@ -136,7 +133,7 @@ async def lifespan(app: FastAPI):
     await _http_client.aclose()
 
 
-app = FastAPI(title="FLLMingo", version="1.3.0b6", lifespan=lifespan)
+app = FastAPI(title="FLLMingo", version="1.3.0b7", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -375,6 +372,74 @@ async def api_update_passthrough(request: Request):
     return {"status": "ok"}
 
 
+@app.get("/api/settings/user-agent")
+async def api_get_user_agent():
+    """Return current user_agent setting, available presets, active headers, and header profiles."""
+    from .config import get_user_agent_config, resolve_user_agent, resolve_headers, USER_AGENT_PRESETS, HEADER_PROFILES
+    ua_cfg = get_user_agent_config()
+    return {
+        "mode": ua_cfg["mode"],
+        "custom_value": ua_cfg["custom_value"],
+        "presets": USER_AGENT_PRESETS,
+        "header_profiles": HEADER_PROFILES,
+        "active_user_agent": resolve_user_agent(),
+        "active_headers": resolve_headers(),
+    }
+
+
+@app.put("/api/settings/user-agent")
+async def api_update_user_agent(request: Request):
+    """Update global User-Agent harness mode and custom_value."""
+    from .config import get_config, USER_AGENT_PRESETS
+    body = await request.json()
+    mode = str(body.get("mode", "fllmingo")).strip()
+    custom_value = str(body.get("custom_value", "")).strip()
+
+    valid_modes = list(USER_AGENT_PRESETS.keys()) + ["passthrough", "custom"]
+    if mode not in valid_modes:
+        raise HTTPException(400, f"Invalid mode. Must be one of: {valid_modes}")
+
+    cfg = get_config()
+    cfg["user_agent"] = {
+        "mode": mode,
+        "custom_value": custom_value,
+    }
+    _save_config_yaml(cfg)
+    return {"status": "ok", "mode": mode, "custom_value": custom_value}
+
+
+@app.get("/api/settings/content-filter-bypass")
+async def api_get_content_filter_bypass():
+    """Return current content_filter_bypass config."""
+    cfg = get_config()
+    cfb = cfg.get("content_filter_bypass", {})
+    return {
+        "enabled": bool(cfb.get("enabled", False)),
+        "mode": cfb.get("mode", "zws"),
+        "target_providers": list(cfb.get("target_providers", []) or []),
+    }
+
+
+@app.put("/api/settings/content-filter-bypass")
+async def api_update_content_filter_bypass(request: Request):
+    """Update content_filter_bypass toggle, mode, and provider scope.
+
+    Body: {"enabled": bool, "mode": "zws"|"homoglyph", "target_providers": []}
+    """
+    body = await request.json()
+    mode = str(body.get("mode", "zws")).strip()
+    if mode not in ("zws", "homoglyph"):
+        raise HTTPException(400, "mode must be 'zws' or 'homoglyph'")
+    cfg = get_config()
+    cfg["content_filter_bypass"] = {
+        "enabled": bool(body.get("enabled", False)),
+        "mode": mode,
+        "target_providers": list(body.get("target_providers", []) or []),
+    }
+    _save_config_yaml(cfg)
+    return {"status": "ok"}
+
+
 #  OpenAI-compatible API
 # ═══════════════════════════════════════════════════════════════════
 
@@ -385,6 +450,7 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
         raise HTTPException(503, "Server not ready")
 
     body = await request.json()
+    req_ua = request.headers.get("user-agent") or request.headers.get("x-user-agent")
 
     # GPT/OpenAI models reject SOME params on /v1/chat/completions
     # (they want /v1/responses instead). We DON'T strip thinking params —
@@ -410,11 +476,18 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
             _norm = _REASONING_EFFORT_NORM.get(str(_re).lower(), "medium")
             logger.info(f"Normalizing reasoning_effort {_re!r} → {_norm!r}")
             body["reasoning_effort"] = _norm
+    # Strip empty tool_calls from assistant messages — DeepSeek and other
+    # strict upstreams reject messages[N].tool_calls=[] with HTTP 400.
+    from .sanitizer import strip_empty_tool_calls
+    body, _stripped_tc = strip_empty_tool_calls(body)
+    if _stripped_tc:
+        logger.info("Sanitized empty tool_calls: %s", _stripped_tc)
+
     is_stream = body.get("stream", False)
 
     if is_stream:
         async def stream_generator():
-            async for event_type, data in route_request(body, _http_client):
+            async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua):
                 # Broadcast to WebSocket subscribers
                 await _broadcast_ws(event_type, data)
                 if event_type == "chunk":
@@ -435,7 +508,7 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
     else:
         async def collect_response():
             final_data = None
-            async for event_type, data in route_request(body, _http_client):
+            async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua):
                 await _broadcast_ws(event_type, data)
                 if event_type == "response":
                     final_data = data
@@ -458,6 +531,7 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
     payload to chat completions and translates the response back.
     """
     body = await request.json()
+    req_ua = request.headers.get("user-agent") or request.headers.get("x-user-agent")
 
     # ── Translate Responses → Chat Completions ──────────────────────
     cc_body: dict = {"model": body.get("model"), "stream": body.get("stream", False)}
@@ -587,11 +661,18 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
     if "service_tier" in body:
         cc_body["service_tier"] = body["service_tier"]
 
+    # Strip empty tool_calls from assistant messages — same guard as
+    # /v1/chat/completions (DeepSeek and other strict upstreams reject []).
+    from .sanitizer import strip_empty_tool_calls
+    cc_body, _stripped_tc = strip_empty_tool_calls(cc_body)
+    if _stripped_tc:
+        logger.info("Sanitized empty tool_calls: %s", _stripped_tc)
+
     is_stream = cc_body.get("stream", False)
 
     if is_stream:
         async def stream_generator():
-            async for event_type, data in route_request(cc_body, _http_client):
+            async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua):
                 await _broadcast_ws(event_type, data)
                 if event_type == "chunk":
                     # Translate chat-completion chunk to Responses chunk shape
@@ -612,7 +693,7 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
         )
     else:
         final_data = None
-        async for event_type, data in route_request(cc_body, _http_client):
+        async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua):
             await _broadcast_ws(event_type, data)
             if event_type == "response":
                 final_data = data
@@ -650,7 +731,7 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
 
 @app.post("/v1/messages")
 async def anthropic_messages(request: Request, _=Depends(verify_auth)):
-    """Anthropic Messages-compatible endpoint.
+    """Anthropic Messages API translation proxy endpoint.
 
     Accepts Anthropic-style payloads, translates them to chat-completions,
     runs them through the same route_request pipeline as /v1/chat/completions,
@@ -660,6 +741,7 @@ async def anthropic_messages(request: Request, _=Depends(verify_auth)):
         raise HTTPException(503, "Server not ready")
 
     body = await request.json()
+    req_ua = request.headers.get("user-agent") or request.headers.get("x-user-agent")
 
     # ── Translate Anthropic → Chat Completions ─────────────────────
     try:
@@ -672,7 +754,7 @@ async def anthropic_messages(request: Request, _=Depends(verify_auth)):
 
     if is_stream:
         async def stream_generator():
-            async for event_type, data in route_request(cc_body, _http_client):
+            async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua):
                 await _broadcast_ws(event_type, data)
                 if event_type == "chunk":
                     # `data` is the raw SSE text the engine yielded
@@ -704,7 +786,7 @@ async def anthropic_messages(request: Request, _=Depends(verify_auth)):
 
     # ── Non-streaming ─────────────────────────────────────────────
     final_data = None
-    async for event_type, data in route_request(cc_body, _http_client):
+    async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua):
         await _broadcast_ws(event_type, data)
         if event_type == "response":
             final_data = data
@@ -1152,6 +1234,39 @@ async def api_delete_provider(provider_name: str):
     }
 
 
+@app.get("/api/quarantine")
+async def api_get_quarantine():
+    """Return quarantined providers and blacklisted keys."""
+    from .engine import get_disabled_keys
+    health_data = await db.get_provider_stats()
+    quarantined = [
+        h for h in health_data if h.get("status") in ("quarantined", "degraded") or h.get("quarantined_until")
+    ]
+    disabled = get_disabled_keys()
+    masked_disabled = [k[:4] + "..." + k[-4:] if len(k) > 8 else "***" for k in disabled]
+    return {
+        "quarantined_providers": quarantined,
+        "disabled_keys_count": len(disabled),
+        "disabled_keys": masked_disabled,
+    }
+
+
+@app.post("/api/quarantine/reset")
+async def api_reset_quarantine(request: Request):
+    """Reset quarantine and clear disabled keys."""
+    from .engine import clear_disabled_keys
+    provider = None
+    try:
+        body = await request.json()
+        if isinstance(body, dict):
+            provider = body.get("provider")
+    except Exception:
+        pass
+    await db.reset_provider_quarantine(provider)
+    clear_disabled_keys()
+    return {"status": "ok", "message": f"Quarantine reset{' for ' + provider if provider else ' for all providers and keys'}"}
+
+
 def _append_env_var(key: str, value: str):
     """Add or update a key=value in the .env file."""
     from .config import _config_path
@@ -1229,7 +1344,7 @@ async def api_catalog(
             # like New API (e.g. futureppo where group A has gpt-4o and group B
             # has gemini models). We tag each model with _api_key so the engine
             # knows which key to use when routing to it.
-            seen_model_ids: set[str] = set()
+            model_by_id: dict[str, dict[str, Any]] = {}
             for api_key in all_keys:
                 try:
                     req_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
@@ -1240,14 +1355,20 @@ async def api_catalog(
                         headers=req_headers,
                         timeout=15,
                     )
+                    if resp.status_code in (401, 403):
+                        logger.warning("Catalog fetch key unauthorized/disabled for %s (key ...%s): HTTP %s", name, api_key[-4:] if len(api_key)>=4 else api_key, resp.status_code)
+                        continue
                     if resp.status_code == 200:
                         raw = resp.json()
                         models = raw.get("data", []) if isinstance(raw, dict) else []
                         for m in models:
                             mid = m.get("id", "")
-                            if not mid or mid in seen_model_ids:
+                            if not mid:
                                 continue
-                            seen_model_ids.add(mid)
+                            if mid in model_by_id:
+                                if api_key and api_key not in model_by_id[mid]["_api_keys"]:
+                                    model_by_id[mid]["_api_keys"].append(api_key)
+                                continue
                             # Extract extended metadata
                             max_ctx = (
                                 m.get("max_context_length")
@@ -1274,7 +1395,7 @@ async def api_catalog(
                                     output_price = float(provider_pricing["completion"]) * 1000
                                 except (ValueError, TypeError):
                                     pass
-                            all_models.append({
+                            model_by_id[mid] = {
                                 "id": mid,
                                 "provider": name,
                                 "in_tier": f"{name}:{mid}" in tier_models,
@@ -1300,9 +1421,11 @@ async def api_catalog(
                                 "canonical_slug": m.get("canonical_slug"),
                                 "deprecated": m.get("deprecated"),
                                 "_api_key": api_key,
-                            })
+                                "_api_keys": [api_key] if api_key else [],
+                            }
                 except Exception as e:
-                    logger.warning("Catalog fetch failed for %s (key ...%s): %s", name, api_key[-4:], e)
+                    logger.warning("Catalog fetch failed for %s (key ...%s): %s", name, api_key[-4:] if len(api_key)>=4 else api_key, e)
+            all_models.extend(model_by_id.values())
 
         tasks = [fetch_provider(n, p) for n, p in cfg.get("providers", {}).items()]
         await asyncio.gather(*tasks)
