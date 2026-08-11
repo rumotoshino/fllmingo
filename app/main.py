@@ -133,7 +133,7 @@ async def lifespan(app: FastAPI):
     await _http_client.aclose()
 
 
-app = FastAPI(title="FLLMingo", version="1.3.0b7", lifespan=lifespan)
+app = FastAPI(title="FLLMingo", version="1.3.0b11", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -487,15 +487,23 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
 
     if is_stream:
         async def stream_generator():
-            async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua):
-                # Broadcast to WebSocket subscribers
-                await _broadcast_ws(event_type, data)
-                if event_type == "chunk":
-                    yield data
-                elif event_type == "done":
-                    yield "data: [DONE]\n\n"
-                elif event_type == "error":
-                    yield f"data: {json.dumps({'error': data})}\n\n"
+            try:
+                async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua):
+                    # Broadcast to WebSocket subscribers
+                    await _broadcast_ws(event_type, data)
+                    if event_type == "chunk":
+                        yield data
+                    elif event_type == "done":
+                        yield "data: [DONE]\n\n"
+                    elif event_type == "error":
+                        yield f"data: {json.dumps({'error': data})}\n\n"
+            except Exception as stream_err:
+                # StreamConsumed / httpx errors when upstream errors mid-stream
+                # — yield a clean error chunk so the client sees a message instead
+                # of an empty SSE stream.
+                logger.error("stream_generator error: %s", stream_err)
+                yield f"data: {json.dumps({'error': {'message': str(stream_err), 'type': 'stream_error'}})}\n\n"
+                yield "data: [DONE]\n\n"
 
         return StreamingResponse(
             stream_generator(),

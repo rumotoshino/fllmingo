@@ -49,3 +49,7 @@ config.yaml
 # Internal planning docs (not for public repo)
 PLAN.md
 PLAN-v*.md
+
+# Local backup files
+*.bak
+*.bak-*

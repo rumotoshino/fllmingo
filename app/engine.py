@@ -338,8 +338,9 @@ class _ToolShimStreamAdapter:
         full_text = ""
         tool_idx = 0
         final_usage = None
+        stream_consumed = False
 
-        async for raw in self._resp.aiter_bytes():
+        try:
             async for raw in self._resp.aiter_bytes():
                 buffer += raw.decode("utf-8", errors="replace")
                 while "\n" in buffer:
@@ -370,11 +371,8 @@ class _ToolShimStreamAdapter:
 
                     if content:
                         full_text += content
-                        # Run parse_marker_buffer to scan for newly completed markers
-                        # done=False because stream is ongoing
                         tool_calls, remaining = parse_marker_buffer(full_text, done=False, tool_idx=tool_idx)
                         if tool_calls:
-                            # Some markers completed! We yield them as SSE chunks.
                             for tc_delta in tool_calls:
                                 chunk = {
                                     "choices": [{
@@ -386,11 +384,29 @@ class _ToolShimStreamAdapter:
                                 yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
                                 tool_idx += 1
                             full_text = remaining
+        except Exception as stream_err:
+            logger.warning("ToolShim stream interrupted: %s", stream_err)
 
-            # End of stream reached. Flush any remaining markers
-            tool_calls, remaining = parse_marker_buffer(full_text, done=True, tool_idx=tool_idx)
-            if tool_calls:
-                for tc_delta in tool_calls:
+        # End of stream reached (or interrupted). Flush any remaining markers
+        tool_calls, remaining = parse_marker_buffer(full_text, done=True, tool_idx=tool_idx)
+        if tool_calls:
+            for tc_delta in tool_calls:
+                chunk = {
+                    "choices": [{
+                        "index": 0,
+                        "delta": tc_delta,
+                        "finish_reason": None
+                    }]
+                }
+                yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
+                tool_idx += 1
+            full_text = remaining
+
+        # Fallback regex scanner if no markers found
+        if tool_idx == 0:
+            fb = fallback_extract_tools(full_text, start_idx=0)
+            if fb:
+                for tc_delta in fb:
                     chunk = {
                         "choices": [{
                             "index": 0,
@@ -400,49 +416,32 @@ class _ToolShimStreamAdapter:
                     }
                     yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
                     tool_idx += 1
-                full_text = remaining
 
-            # If we didn't find any markers with parse_marker_buffer, fallback regex scanner
-            if tool_idx == 0:
-                fb = fallback_extract_tools(full_text, start_idx=0)
-                if fb:
-                    for tc_delta in fb:
-                        chunk = {
-                            "choices": [{
-                                "index": 0,
-                                "delta": tc_delta,
-                                "finish_reason": None
-                            }]
-                        }
-                        yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
-                        tool_idx += 1
-
-            # Always extract and yield any final/remaining conversational text, even if tools were found.
-            # This prevents intro/outro text from being swallowed when tools are called.
-            final_content = extract_final_content(full_text)
-            if final_content:
-                chunk = {
-                    "choices": [{
-                        "index": 0,
-                        "delta": {"content": final_content},
-                        "finish_reason": None
-                    }]
-                }
-                yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
-
-            # Emit the final finish_reason and usage
-            finish_reason = "tool_calls" if tool_idx > 0 else "stop"
-            final_chunk = {
+        # Yield any final/remaining conversational text
+        final_content = extract_final_content(full_text)
+        if final_content:
+            chunk = {
                 "choices": [{
                     "index": 0,
-                    "delta": {},
-                    "finish_reason": finish_reason
+                    "delta": {"content": final_content},
+                    "finish_reason": None
                 }]
             }
-            if final_usage:
-                final_chunk["usage"] = final_usage
-            yield f"data: {json.dumps(final_chunk)}\n\n".encode("utf-8")
-            yield b"data: [DONE]\n\n"
+            yield f"data: {json.dumps(chunk)}\n\n".encode("utf-8")
+
+        # Emit final finish_reason and usage
+        finish_reason = "tool_calls" if tool_idx > 0 else "stop"
+        final_chunk = {
+            "choices": [{
+                "index": 0,
+                "delta": {},
+                "finish_reason": finish_reason
+            }]
+        }
+        if final_usage:
+            final_chunk["usage"] = final_usage
+        yield f"data: {json.dumps(final_chunk)}\n\n".encode("utf-8")
+        yield b"data: [DONE]\n\n"
 
     async def aclose(self):
         await self._resp.aclose()
@@ -615,12 +614,14 @@ async def route_request(
         if await db.is_quarantined(prov_name):
             yield ("status", {"phase": "skip", "provider": prov_name, "reason": "quarantined"})
             attempted.append({"provider": prov_name, "model": model_name, "skipped": True})
+            last_error = last_error or f"provider '{prov_name}' is quarantined (circuit breaker tripped)"
             continue
 
         yield ("status", {"phase": "attempt", "provider": prov_name, "model": model_name, "attempt": i + 1})
 
         prov_cfg = get_provider_config(prov_name)
         if not prov_cfg:
+            last_error = last_error or f"provider '{prov_name}' has no config"
             continue
 
         # Multi-key: catalog entries may carry _api_key or _api_keys to use specific key(s)
