@@ -798,6 +798,31 @@ async function deleteAlias(name) {
 }
 
 
+// ─── Boot sequence (arcade BIOS) ───
+function runBootSequence() {
+    const screen = document.getElementById('bootScreen');
+    const text = document.getElementById('bootText');
+    if (!screen || !text) return;
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) { screen.classList.add('hidden'); return; }
+    const lines = [
+        'FLLMINGO BIOS v1.3',
+        '64K ROUTER RAM ............. OK',
+        'PIXEL PIPELINE ............. OK',
+        'PROVIDER BUS ............... OK',
+        'FLAMINGO SPRITE ............ OK',
+        'READY.'
+    ];
+    lines.forEach((l, i) => {
+        const div = document.createElement('div');
+        div.className = 'boot-line' + (i === 0 ? '' : '');
+        div.textContent = l;
+        text.appendChild(div);
+        setTimeout(() => div.classList.add('show'), 120 * i);
+    });
+    setTimeout(() => screen.classList.add('hidden'), 120 * lines.length + 450);
+}
+
 // ─── Init ───
 function initApp() {
     initTheme();
@@ -810,6 +835,7 @@ function initApp() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    runBootSequence();
     // initTheme() called inside initApp() handles theme restore
 
     // Check if already authenticated (e.g. page refresh with session token)
@@ -886,6 +912,8 @@ function switchPage(page) {
  p.classList.toggle('active', p.id === `page-${page}`);
  });
  burstActiveNav(page);
+ // Close mobile drawer after picking a page
+ if (window.innerWidth <= 959) closeSidebar();
  switch (page) {
  case 'status': loadStatus(); loadUsage(); rehydrateLiveFeed(); break;
  case 'providers': loadProviders(); break;
@@ -1138,6 +1166,14 @@ async function loadStatus() {
         const tokens = data.stats.prompt_tokens + data.stats.completion_tokens;
         setStatText('statTokens', formatTokens(tokens));
 
+        // Arcade hearts: error rate = damage taken
+        const hearts = document.getElementById('heroHearts');
+        if (hearts) {
+            const rate = data.stats.error_rate || 0;
+            const full = rate > 15 ? 0 : rate > 5 ? 1 : rate > 2 ? 2 : 3;
+            hearts.innerHTML = Array.from({ length: 3 }, (_, i) =>
+                `<span class="${i < full ? '' : 'empty'}">♥</span>`).join('');
+        }
         // Health table
         const tbody = document.getElementById('healthBody');
         if (!data.providers.length) {
@@ -1177,6 +1213,9 @@ async function loadProviders() {
             const unquarantineBtn = (p.status === 'quarantined' || p.status === 'degraded' || p.total_failures > 0)
                 ? `<button class="term-btn-sm btn-success" onclick="unquarantineProvider('${escapeAttr(p.name)}')">[UNQUARANTINE / RESET]</button>`
                 : '';
+            const total = p.total_requests || 0;
+            const hp = total > 0 ? Math.max(0, Math.round(((total - (p.total_failures || 0)) / total) * 100)) : 100;
+            const hpClass = hp < 50 ? 'crit' : hp < 80 ? 'warn' : '';
             return `<div class="provider-card">
                 <div class="provider-card-header">
                     <span class="provider-card-name">${escapeHtml(p.name)}</span>
@@ -1197,6 +1236,10 @@ async function loadProviders() {
                     <div><span class="provider-detail-label">OVERRIDES </span><span class="provider-detail-value">${p.overrides || 0}</span></div>
                     <div><span class="provider-detail-label">REQUESTS </span><span class="provider-detail-value">${p.total_requests}</span></div>
                     <div><span class="provider-detail-label">FAILURES </span><span class="provider-detail-value">${p.total_failures}</span></div>
+                </div>
+                <div class="provider-hp">
+                    <div class="provider-hp-bar"><div class="provider-hp-fill ${hpClass}" style="width:${hp}%"></div></div>
+                    <div class="provider-hp-label">HP ${hp}/100</div>
                 </div>
             </div>`;
         }).join('');

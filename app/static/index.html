@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="theme-color" content="#07070c">
-    <title>FLLMingo — FLLMingo</title>
-    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <title>FLLMingo // control plane</title>
+    <link rel="icon" type="image/svg+xml" href="/static/flamingo.svg">
     <script>
 (function() {
     try {
@@ -15,11 +15,14 @@
 })();
 </script>
     <link rel="stylesheet" href="/static/style.css?v=5.0.0-overhaul">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
 
+<!-- ═══ BOOT SCREEN ═══ -->
+<div class="boot-screen" id="bootScreen">
+    <img src="/static/flamingo.svg" alt="" class="boot-flamingo">
+    <div class="boot-text" id="bootText"></div>
+</div>
 
 <!-- ═══ First-Time Password Change ═══ -->
 <div class="login-overlay" id="firstRunOverlay" style="display:none">
@@ -30,7 +33,7 @@
  <span class="login-cursor">_</span>
  </div>
  <div class="login-subtitle muted">// security check required</div>
- <div class="login-subtitle text-amber" style="margin:8px 0">⚠ Default token detected — change it now</div>
+ <div class="login-subtitle text-amber" style="margin:8px 0">⚠ Default token detected: change it now</div>
  <div class="login-form">
  <input type="password" id="firstRunNew" class="login-input" placeholder="new password (min 6 chars)..." autocomplete="new-password" spellcheck="false" />
  <input type="password" id="firstRunConfirm" class="login-input" placeholder="confirm password..." autocomplete="new-password" spellcheck="false" />
@@ -74,6 +77,7 @@
 <!-- ═══ Top Bar ═══ -->
 <header class="topbar">
     <div class="logo">
+        <img src="/static/flamingo.svg" alt="" class="logo-sprite">
         <span class="logo-bracket">[</span>
         <span class="logo-text">fllmingo</span>
         <span class="logo-bracket">]</span>
@@ -116,23 +120,23 @@
         <div class="sidebar-group">
             <div class="sidebar-group-label">System</div>
             <button class="nav-tab sidebar-item" data-page="logs">
-                <span class="sidebar-icon">📋</span>
+                <span class="sidebar-icon">▤</span>
                 <span class="sidebar-label">Logs</span>
             </button>
             <button class="nav-tab sidebar-item" data-page="inspect">
-                <span class="sidebar-icon">🔍</span>
+                <span class="sidebar-icon">⌕</span>
                 <span class="sidebar-label">Inspect</span>
             </button>
             <button class="nav-tab sidebar-item" data-page="leaderboard">
-                <span class="sidebar-icon">🏆</span>
+                <span class="sidebar-icon">▲</span>
                 <span class="sidebar-label">Leaderboard</span>
             </button>
             <button class="nav-tab sidebar-item" data-page="config">
-                <span class="sidebar-icon">⚙</span>
+                <span class="sidebar-icon">⌗</span>
                 <span class="sidebar-label">Config</span>
             </button>
             <button class="nav-tab sidebar-item" data-page="settings">
-                <span class="sidebar-icon">🔐</span>
+                <span class="sidebar-icon">◈</span>
                 <span class="sidebar-label">Settings</span>
             </button>
         </div>
@@ -150,11 +154,14 @@
     <div class="status-hero">
         <div>
             <div class="eyebrow">FLLMINGO CONTROL PLANE</div>
-            <h1>Route intelligence, live.</h1>
-            <p>Minimal command center for providers, tiers, usage, and request flow.</p>
+            <h1>Control plane</h1>
+            <p>Providers, tiers, usage, and live request flow for every routed call.</p>
         </div>
-        <div class="hero-orb" aria-hidden="true">
-            <span></span><span></span><span></span>
+        <div class="hero-term" aria-hidden="true">
+            <div class="hero-term-line"><span>UPLINK</span><b>STABLE</b></div>
+            <div class="hero-term-line"><span>MODE</span><b>ROUTED</b></div>
+            <div class="hero-term-line"><span>SHELL</span><b>v8 ARCADE</b></div>
+            <div class="hero-hearts" id="heroHearts"><span>♥</span><span>♥</span><span>♥</span></div>
         </div>
     </div>
 
@@ -300,7 +307,7 @@
             <button class="term-btn-sm" onclick="showCreateAlias()">[+ NEW ALIAS]</button>
         </div>
         <div style="padding:8px 12px 4px 12px;font-size:11px" class="muted">
-            Aliases appear as first-class models in <code>/v1/models</code>. Each alias points to a specific provider+model with no fallback — only retries on transient failures.
+            Aliases appear as first-class models in <code>/v1/models</code>. Each alias points to a specific provider+model with no fallback, only retries on transient failures.
         </div>
         <div class="table-wrap">
             <table class="term-table">
@@ -419,7 +426,7 @@
 <!-- ── LOGS PAGE ── -->
 <section class="page" id="page-logs">
     <div class="panel">
-        <div class="panel-header">REQUEST LOG — <span class="muted">click row to inspect</span></div>
+        <div class="panel-header">REQUEST LOG // <span class="muted">click row to inspect</span></div>
         <div class="table-wrap">
             <table class="term-table" id="logsTable">
                 <thead>
@@ -1050,7 +1057,7 @@
 <!-- Reveal Key Modal (top-level for proper z-index) -->
 <div class="modal-overlay" id="revealKeyModal" style="display:none">
  <div class="modal-box" style="max-width:500px">
- <div class="panel-header">KEY GENERATED — COPY NOW
+ <div class="panel-header">KEY GENERATED // COPY NOW</div>
  <button class="term-btn-sm" onclick="closeModal('revealKeyModal')">[X]</button>
  </div>
  <div style="padding:16px">
