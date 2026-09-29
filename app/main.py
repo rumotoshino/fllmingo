@@ -1361,7 +1361,14 @@ async def api_catalog(
                     resp = await _http_client.get(
                         f"{endpoint}/models",
                         headers=req_headers,
-                        timeout=15,
+                        # Honor the provider's own configured timeout (e.g.
+                        # googleLMAO's 180s) instead of a flat 15s. Under the
+                        # concurrent all-provider refresh, a slow proxied
+                        # upstream can exceed 15s and get dropped from the
+                        # catalog for that cycle (asyncio.TimeoutError, empty
+                        # message) — making the provider's models flap in/out
+                        # of /v1/models while direct routing still works.
+                        timeout=pcfg.get("timeout", 15),
                     )
                     if resp.status_code in (401, 403):
                         logger.warning("Catalog fetch key unauthorized/disabled for %s (key ...%s): HTTP %s", name, api_key[-4:] if len(api_key)>=4 else api_key, resp.status_code)
