@@ -19,6 +19,17 @@ from typing import Any
 logger = logging.getLogger("llm-router.responses-translator")
 
 
+def _normalize_call_id(call_id: str) -> str:
+    """Ensure a tool call ID starts with 'call_' for the Responses API."""
+    if not call_id:
+        return f"call_{uuid.uuid4().hex[:24]}"
+    if call_id.startswith("call_"):
+        return call_id
+    if call_id.startswith("fc_"):
+        return "call_" + call_id[3:]
+    return "call_" + call_id
+
+
 def _normalize_fc_id(call_id: str) -> str:
     """Ensure a tool call ID starts with 'fc_' for the Responses API.
 
@@ -40,7 +51,39 @@ def _normalize_fc_id(call_id: str) -> str:
 def is_gpt_model(model: str) -> bool:
     """Check if a model name is a GPT/o-series model."""
     m = (model or "").lower()
-    return "gpt" in m or "o1" in m or "o3" in m or "o4" in m
+    return any(k in m for k in ("gpt", "o1", "o3", "o4", "o5", "astra", "terra", "sol", "luna"))
+
+
+def extract_instream_error(chunk_bytes: bytes) -> tuple[bool, str]:
+    """Check if the initial chunk of an SSE stream is a root-level error event.
+
+    Gateways like LiteLLM flush HTTP 200 headers before upstream validation,
+    then emit:
+      data: {"error": {"message": "...", "type": "UpstreamHTTPError"}}
+    as an in-stream chunk instead of returning HTTP 4xx/5xx.
+
+    Returns (is_error, error_text).
+    """
+    text = chunk_bytes.decode("utf-8", errors="replace").strip()
+    for line in text.split("\n"):
+        line = line.strip()
+        if not line.startswith("data: "):
+            continue
+        data_str = line[6:].strip()
+        if not data_str or data_str == "[DONE]":
+            continue
+        try:
+            parsed = json.loads(data_str)
+            if isinstance(parsed, dict) and "error" in parsed:
+                err_obj = parsed["error"]
+                if isinstance(err_obj, dict):
+                    msg = err_obj.get("message") or str(err_obj)
+                else:
+                    msg = str(err_obj)
+                return True, msg
+        except (json.JSONDecodeError, ValueError):
+            continue
+    return False, ""
 
 
 def needs_responses_api(model: str, payload: dict[str, Any]) -> bool:
@@ -113,20 +156,31 @@ def chat_completions_to_responses(payload: dict[str, Any]) -> dict[str, Any]:
                 # Emit each tool call as a function_call output item
                 for tc in msg["tool_calls"]:
                     fn = tc.get("function", {})
+                    fn_name = fn.get("name", "")
+                    if not fn_name:
+                        try:
+                            args_obj = json.loads(fn.get("arguments", "{}"))
+                            if isinstance(args_obj, dict) and args_obj.get("name"):
+                                fn_name = args_obj["name"]
+                        except Exception:
+                            pass
+                    if not fn_name:
+                        fn_name = "unknown_tool"
+                    cid = _normalize_call_id(tc.get("id") or tc.get("call_id", ""))
                     resp_input.append({
                         "type": "function_call",
-                        "id": _normalize_fc_id(tc.get("id", "")),
-                        "call_id": _normalize_fc_id(tc.get("id", "")),
-                        "name": fn.get("name", ""),
+                        "call_id": cid,
+                        "name": fn_name,
                         "arguments": fn.get("arguments", "{}"),
                     })
             elif content:
                 resp_input.append({"role": "assistant", "content": content if isinstance(content, str) else str(content)})
         elif role == "tool":
             # Tool result messages → function_call_output
+            cid = _normalize_call_id(msg.get("tool_call_id", ""))
             resp_input.append({
                 "type": "function_call_output",
-                "call_id": _normalize_fc_id(msg.get("tool_call_id", "")),
+                "call_id": cid,
                 "output": content if isinstance(content, str) else str(content),
             })
 
@@ -300,10 +354,33 @@ def translate_responses_stream_chunk(line: str) -> str | None:
             }
             return f"data: {json.dumps(chunk)}\n\n"
 
+    # response.output_item.added → function_call declaration with name and call_id
+    elif event_type == "response.output_item.added":
+        item = event.get("item", {})
+        if item.get("type") == "function_call":
+            fn_name = item.get("name", "")
+            call_id = item.get("call_id") or item.get("id", "")
+            chunk = {
+                "id": event.get("response_id", ""),
+                "object": "chat.completion.chunk",
+                "choices": [{
+                    "index": 0,
+                    "delta": {
+                        "tool_calls": [{
+                            "index": event.get("output_index", 0),
+                            "id": call_id,
+                            "type": "function",
+                            "function": {"name": fn_name, "arguments": ""},
+                        }],
+                    },
+                    "finish_reason": None,
+                }],
+            }
+            return f"data: {json.dumps(chunk)}\n\n"
+
     # response.function_call_arguments.delta → tool_call arguments delta
     elif event_type == "response.function_call_arguments.delta":
         delta_args = event.get("delta", "")
-        item_id = event.get("item_id", "")
         chunk = {
             "id": event.get("response_id", ""),
             "object": "chat.completion.chunk",
@@ -312,8 +389,6 @@ def translate_responses_stream_chunk(line: str) -> str | None:
                 "delta": {
                     "tool_calls": [{
                         "index": event.get("output_index", 0),
-                        "id": item_id,
-                        "type": "function",
                         "function": {"arguments": delta_args},
                     }],
                 },
@@ -369,13 +444,14 @@ def translate_responses_stream_chunk(line: str) -> str | None:
         }
         if usage["total_tokens"] == 0:
             usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
+        has_tool_calls = any(item.get("type") == "function_call" for item in resp.get("output", []))
         chunk = {
             "id": resp.get("id", ""),
             "object": "chat.completion.chunk",
             "choices": [{
                 "index": 0,
                 "delta": {},
-                "finish_reason": "stop",
+                "finish_reason": "tool_calls" if has_tool_calls else "stop",
             }],
             "usage": usage,
         }

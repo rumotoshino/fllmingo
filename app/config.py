@@ -212,6 +212,7 @@ USER_AGENT_PRESETS: dict[str, str] = {
     "goose": "goose/1.0.0",
     "chrome": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     "httpx": "python-httpx/0.27.0",
+    "opencode": "opencode/1.18.31",
 }
 
 # Supplementary header profiles for each preset to make requests look authentic

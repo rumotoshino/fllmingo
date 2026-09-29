@@ -21,6 +21,7 @@ from .responses_translator import (
     chat_completions_to_responses,
     responses_to_chat_completions,
     translate_responses_stream_chunk,
+    extract_instream_error,
 )
 
 logger = logging.getLogger("llm-router.engine")
@@ -85,6 +86,38 @@ def get_next_key_for_provider(provider_name: str, provider_cfg: dict[str, Any], 
     key = active_keys[idx % len(active_keys)]
     _key_indices[provider_name] = idx + 1
     return key
+
+
+def _build_responses_url(endpoint: str) -> str:
+    """Build the /responses endpoint URL, handling /v1 trailing segments cleanly."""
+    base = endpoint.rstrip("/")
+    if base.endswith("/v1"):
+        return f"{base}/responses"
+    return f"{base}/v1/responses"
+
+
+class _PrependStreamAdapter:
+    """Wraps an httpx streaming response with a prepended initial chunk.
+
+    Used when peeking the first chunk of a stream to inspect for in-stream
+    errors without consuming/breaking the generator for downstream consumers.
+    """
+
+    def __init__(self, first_chunk: bytes, stream_iterator, resp: httpx.Response):
+        self._first_chunk = first_chunk
+        self._iterator = stream_iterator
+        self._resp = resp
+        self.status_code = getattr(resp, "status_code", 200)
+
+    async def aiter_bytes(self):
+        if self._first_chunk:
+            yield self._first_chunk
+            self._first_chunk = None
+        async for chunk in self._iterator:
+            yield chunk
+
+    async def aclose(self):
+        await self._resp.aclose()
 
 
 async def _forward_to_provider(
@@ -161,6 +194,7 @@ async def _forward_to_provider(
     body = {**payload, "model": model}
     if shim_active:
         body["_shim_active"] = True
+
     is_stream_req = body.get("stream", False)
 
     # ── GPT Responses API: reactive, not preemptive ──��───────────
@@ -182,13 +216,50 @@ async def _forward_to_provider(
             )
             resp = await client.send(request, stream=True)
             if resp.status_code == 200:
+                # Check for in-stream error in the initial chunk (gateways like LiteLLM
+                # flush 200 OK headers before upstream validation fails, emitting
+                # {"error": {"message": "..."}} as an SSE chunk).
+                it = resp.aiter_bytes()
+                first_chunk = b""
+                async for chunk in it:
+                    first_chunk = chunk
+                    break
+
+                is_instream_err, err_msg = extract_instream_error(first_chunk)
+                if is_instream_err and is_gpt_model(model) and body.get("tools") and responses_hint_in_error(err_msg):
+                    logger.info("Reactive responses-upgrade (stream in-stream error): %s → /v1/responses", model)
+                    await resp.aclose()
+                    rbody = chat_completions_to_responses(body)
+                    rurl = _build_responses_url(endpoint)
+                    try:
+                        timeout_obj2 = httpx.Timeout(timeout)
+                        req2 = client.build_request("POST", rurl, json=rbody, headers=headers, timeout=timeout_obj2)
+                        resp2 = await client.send(req2, stream=True)
+                        if resp2.status_code == 200:
+                            return 200, _ResponsesStreamAdapter(resp2), ""
+                        await resp2.aread()
+                        t2 = resp2.text
+                        await resp2.aclose()
+                        return resp2.status_code, t2, f"HTTP {resp2.status_code}: {t2[:200]}"
+                    except httpx.TimeoutException:
+                        return 504, b"", f"Timeout after {timeout}s"
+                    except Exception as e:
+                        logger.exception("Reactive responses-upgrade failed (stream in-stream) for %s", provider_name)
+                        return 500, b"", str(e)
+
+                if is_instream_err:
+                    await resp.aclose()
+                    logger.warning("Upstream %s emitted in-stream error with HTTP 200: %s", provider_name, err_msg[:200])
+                    return 400, err_msg, f"HTTP 400 (in-stream): {err_msg[:200]}"
+
+                wrapped_resp = _PrependStreamAdapter(first_chunk, it, resp) if first_chunk else resp
                 if body.get("_shim_active"):
-                    return 200, _ToolShimStreamAdapter(resp), ""
+                    return 200, _ToolShimStreamAdapter(wrapped_resp), ""
                 if use_responses:
                     # Wrap the streaming response in a translator that converts
                     # Responses API SSE events → chat completions SSE chunks.
-                    return 200, _ResponsesStreamAdapter(resp), ""
-                return 200, resp, ""
+                    return 200, _ResponsesStreamAdapter(wrapped_resp), ""
+                return 200, wrapped_resp, ""
             # Non-200: drain body, close stream, return error text
             await resp.aread()
             text = resp.text
@@ -198,7 +269,7 @@ async def _forward_to_provider(
             if resp.status_code == 400 and is_gpt_model(model) and body.get("tools") and responses_hint_in_error(text):
                 logger.info("Reactive responses-upgrade (stream): %s 400 → /v1/responses", model)
                 rbody = chat_completions_to_responses(body)
-                rurl = f"{endpoint}/responses"
+                rurl = _build_responses_url(endpoint)
                 try:
                     timeout_obj2 = httpx.Timeout(timeout)
                     req2 = client.build_request("POST", rurl, json=rbody, headers=headers, timeout=timeout_obj2)
@@ -655,7 +726,7 @@ async def route_request(
             # ── Success ────────────────────────────────────────────
             await db.update_provider_health(prov_name, success=True)
 
-            if is_stream and (isinstance(response, httpx.Response) or isinstance(response, _ResponsesStreamAdapter) or isinstance(response, _ToolShimStreamAdapter)):
+            if is_stream and (isinstance(response, (httpx.Response, _ResponsesStreamAdapter, _ToolShimStreamAdapter, _PrependStreamAdapter))):
                 # Stream SSE chunks back to client using aiter_bytes for raw
                 # byte-perfect forwarding. aiter_lines() drops empty lines
                 # (SSE event delimiters) and decodes inconsistently, which
@@ -820,7 +891,7 @@ async def route_request(
                 if status2 == 200:
                     await db.update_provider_health(prov_name, success=True)
                     latency_ms2 = int((time.monotonic() - start_time) * 1000)
-                    if is_stream and (isinstance(response2, httpx.Response) or isinstance(response2, _ResponsesStreamAdapter) or isinstance(response2, _ToolShimStreamAdapter)):
+                    if is_stream and (isinstance(response2, (httpx.Response, _ResponsesStreamAdapter, _ToolShimStreamAdapter, _PrependStreamAdapter))):
                         async for raw in response2.aiter_bytes():
                             if raw:
                                 yield ("chunk", raw.decode("utf-8", errors="replace"))
