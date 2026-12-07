@@ -1,16 +1,156 @@
-/* ═══════════════════════════════════════════════════════════════
-   FLLMingo Dashboard — app.js
-   ═══════════════════════════════════════════════════════════════ */
+/* ===================================================================
+   FLLMingo v9 "TACTICAL ARCADE" - Control Plane Frontend (app.js)
+   Zero native dialogs, 100% delegated row handlers, live XP & Shield HUD
+   =================================================================== */
 
-// ─── State ───
+// --- State ---
 let ws = null;
+let _wsIntentionalClose = false;
 let currentPage = 'status';
 let refreshInterval = null;
 let catalogData = [];
 let _addModelTargetTier = '';
 let usagePeriod = '7d';
+let _navInitialized = false;
+let _delegationInitialized = false;
+let _liveStreak = 0;
+let _routerLifetimeTokens = 0;
+let _routerTodayRequests = 0;
 
-// ─── First-time password change ───
+// --- Non-blocking Toast & In-DOM Confirm Dialog ---
+function uiToast(message, kind = 'ok', ttlMs = 3600) {
+    const stack = document.getElementById('toastStack');
+    if (!stack) return;
+    const item = document.createElement('div');
+    const cls = kind === 'error' ? 'toast-item error' : kind === 'warn' ? 'toast-item warn' : 'toast-item';
+    item.className = cls;
+    item.textContent = String(message || '');
+    stack.appendChild(item);
+    setTimeout(() => {
+        if (item.parentNode) item.remove();
+    }, ttlMs);
+}
+
+let _confirmResolver = null;
+
+function _resolveConfirm(answer) {
+    const modal = document.getElementById('confirmModal');
+    if (modal) modal.style.display = 'none';
+    if (_confirmResolver) {
+        const fn = _confirmResolver;
+        _confirmResolver = null;
+        fn(Boolean(answer));
+    }
+}
+
+function uiConfirm(message, title = 'Confirm Action', danger = true) {
+    return new Promise((resolve) => {
+        if (_confirmResolver) _confirmResolver(false);
+        _confirmResolver = resolve;
+        const modal = document.getElementById('confirmModal');
+        const titleEl = document.getElementById('confirmModalTitle');
+        const msgEl = document.getElementById('confirmModalMsg');
+        const okBtn = document.getElementById('confirmModalOk');
+        const cancelBtn = document.getElementById('confirmModalCancel');
+        const closeBtn = document.getElementById('confirmModalClose');
+        if (!modal || !okBtn || !cancelBtn) {
+            _confirmResolver = null;
+            resolve(true);
+            return;
+        }
+        if (titleEl) titleEl.textContent = title;
+        if (msgEl) msgEl.textContent = message;
+        okBtn.className = danger ? 'term-btn btn-danger-solid' : 'term-btn';
+        okBtn.onclick = () => _resolveConfirm(true);
+        cancelBtn.onclick = () => _resolveConfirm(false);
+        if (closeBtn) closeBtn.onclick = () => _resolveConfirm(false);
+        modal.style.display = 'flex';
+        okBtn.focus();
+    });
+}
+
+// --- Modal & Secret Reveal Helpers ---
+function openModal(id) {
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'flex';
+}
+
+function closeModal(id) {
+    if (id === 'confirmModal') {
+        _resolveConfirm(false);
+        return;
+    }
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
+}
+
+function toggleSecretInput(inputId, btn) {
+    const input = document.getElementById(inputId);
+    if (!input) return;
+    const reveal = input.type === 'password';
+    input.type = reveal ? 'text' : 'password';
+    if (btn) {
+        const useEl = btn.querySelector('use');
+        if (useEl) useEl.setAttribute('href', reveal ? '#sprite-eye-off' : '#sprite-eye');
+        btn.setAttribute('aria-label', reveal ? 'Hide secret' : 'Show secret');
+    }
+}
+
+// --- Gamified Router Progression & Shield HUD ---
+const ROUTER_RANKS = [
+    'Packet Scout',
+    'Stream Strider',
+    'Circuit Ranger',
+    'Neural Switch',
+    'Mesh Commander',
+    'Quantum Relay',
+    'Arch-Router',
+];
+
+function computeRouterProgression(tokens, requests) {
+    const safeTok = Math.max(0, Number(tokens) || 0);
+    const safeReq = Math.max(0, Number(requests) || 0);
+    const totalXp = Math.floor(safeTok / 250) + (safeReq * 5);
+
+    // Smooth quadratic XP curve: level L starts at 500 * (L - 1)^1.6
+    let level = 1;
+    while (level < 99 && totalXp >= Math.floor(500 * Math.pow(level, 1.55))) {
+        level++;
+    }
+    const prevFloor = level === 1 ? 0 : Math.floor(500 * Math.pow(level - 1, 1.55));
+    const nextCeil = Math.floor(500 * Math.pow(level, 1.55));
+    const span = Math.max(1, nextCeil - prevFloor);
+    const pct = Math.min(100, Math.max(0, Math.round(((totalXp - prevFloor) / span) * 100)));
+    const rankIdx = Math.min(ROUTER_RANKS.length - 1, Math.floor((level - 1) / 3));
+    return {
+        level,
+        title: ROUTER_RANKS[rankIdx],
+        totalXp,
+        nextCeil,
+        pct,
+    };
+}
+
+function renderRouterXpWidgets() {
+    const prog = computeRouterProgression(_routerLifetimeTokens, _routerTodayRequests);
+    const sbLvl = document.getElementById('sidebarLevel');
+    const sbTitle = document.getElementById('routerRankTitle');
+    const sbFill = document.getElementById('routerXpFill');
+    const sbXp = document.getElementById('routerXpLabel');
+    const sbNext = document.getElementById('routerNextXpLabel');
+    const tbLvl = document.getElementById('topbarLevel');
+    const tbTitle = document.getElementById('topbarRankTitle');
+
+    if (sbLvl) sbLvl.textContent = `LVL ${prog.level}`;
+    if (sbTitle) sbTitle.textContent = prog.title;
+    if (sbFill) sbFill.style.width = `${prog.pct}%`;
+    if (sbXp) sbXp.textContent = `${formatTokens(prog.totalXp)} XP`;
+    if (sbNext) sbNext.textContent = `Next: ${formatTokens(prog.nextCeil)}`;
+    if (tbLvl) tbLvl.textContent = `LVL ${prog.level}`;
+    if (tbTitle) tbTitle.textContent = prog.title;
+}
+
+// --- First-time password setup ---
 async function handleFirstRun() {
     const newPw = document.getElementById('firstRunNew').value.trim();
     const confirmPw = document.getElementById('firstRunConfirm').value.trim();
@@ -31,7 +171,6 @@ async function handleFirstRun() {
             err.textContent = '> error: ' + (d.detail || res.status);
             return;
         }
-        // Success — update stored token, hide overlay, boot
         setDashboardToken(newPw);
         document.getElementById('firstRunOverlay').style.display = 'none';
         hideLogin();
@@ -41,7 +180,7 @@ async function handleFirstRun() {
     }
 }
 
-// ─── Settings: change password ───
+// --- Settings: change password ---
 async function changePassword() {
     const current = document.getElementById('settingsCurrent').value.trim();
     const newPw = document.getElementById('settingsNew').value.trim();
@@ -63,34 +202,31 @@ async function changePassword() {
             status.innerHTML = '<span class="text-red">> error: ' + escapeHtml(d.detail || res.status) + '</span>';
             return;
         }
-        status.innerHTML = '<span class="text-green">> password updated. Please log in again with new token.</span>';
-        // Force re-login with new token
+        status.innerHTML = '<span class="text-green">> password updated. Reloading session...</span>';
         setTimeout(() => {
             setDashboardToken(newPw);
             location.reload();
-        }, 2000);
+        }, 1600);
     } catch (e) {
         status.innerHTML = '<span class="text-red">> connection failed</span>';
     }
 }
 
-
-
-// ─── Settings: Integrations (rate limit + webhook) ───
+// --- Settings: Integrations (rate limit + webhook) ---
 async function loadIntegrations() {
     try {
         const data = await api('/api/settings/integrations');
-        document.getElementById('rateLimitEnabled').checked = data.rate_limit.enabled;
-        document.getElementById('rateLimitRpm').value = data.rate_limit.requests_per_minute;
-        document.getElementById('rateLimitPer').value = data.rate_limit.per;
-        document.getElementById('webhookEnabled').checked = data.webhook.enabled;
-        document.getElementById('webhookType').value = data.webhook.type;
+        document.getElementById('rateLimitEnabled').checked = Boolean(data.rate_limit?.enabled);
+        document.getElementById('rateLimitRpm').value = data.rate_limit?.requests_per_minute ?? 60;
+        document.getElementById('rateLimitPer').value = data.rate_limit?.per || 'ip';
+        document.getElementById('webhookEnabled').checked = Boolean(data.webhook?.enabled);
+        document.getElementById('webhookType').value = data.webhook?.type || 'discord';
         const hint = document.getElementById('webhookUrlHint');
-        if (data.webhook.url_set) {
-            hint.textContent = '> URL configured (' + (data.webhook.url_preview || '***') + ') — leave blank to keep';
-            document.getElementById('webhookUrl').placeholder = '(unchanged — paste new to replace)';
+        if (data.webhook?.url_set) {
+            hint.textContent = 'Configured (' + (data.webhook.url_preview || '***') + ') - leave blank to keep current URL';
+            document.getElementById('webhookUrl').placeholder = '(unchanged - paste new URL to replace)';
         } else {
-            hint.textContent = '> no URL set yet';
+            hint.textContent = 'No webhook URL configured yet';
         }
     } catch (e) { console.error('Load integrations failed:', e); }
 }
@@ -108,10 +244,10 @@ async function saveRateLimit() {
                 },
             }),
         });
-        status.innerHTML = '<span class="text-green">> rate limit saved ✓</span>';
+        status.innerHTML = '<span class="text-green">Rate limit saved</span>';
         setTimeout(() => { status.textContent = ''; }, 3000);
     } catch (e) {
-        status.innerHTML = '<span class="text-red">> error: ' + escapeHtml(e.message) + '</span>';
+        status.innerHTML = '<span class="text-red">Error: ' + escapeHtml(e.message) + '</span>';
     }
 }
 
@@ -127,30 +263,27 @@ async function saveWebhook() {
         const url = document.getElementById('webhookUrl').value.trim();
         if (url) body.webhook.url = url;
         await api('/api/settings/integrations', { method: 'PUT', body: JSON.stringify(body) });
-        status.innerHTML = '<span class="text-green">> webhook saved ✓</span>';
+        status.innerHTML = '<span class="text-green">Webhook saved</span>';
         document.getElementById('webhookUrl').value = '';
         await loadIntegrations();
         setTimeout(() => { status.textContent = ''; }, 3000);
     } catch (e) {
-        status.innerHTML = '<span class="text-red">> error: ' + escapeHtml(e.message) + '</span>';
+        status.innerHTML = '<span class="text-red">Error: ' + escapeHtml(e.message) + '</span>';
     }
 }
 
 async function testWebhook() {
     const status = document.getElementById('webhookStatus');
-    status.innerHTML = '<span class="muted">> sending test...</span>';
+    status.innerHTML = '<span class="muted">Sending test payload...</span>';
     try {
         await api('/api/webhook/test', { method: 'POST' });
-        status.innerHTML = '<span class="text-green">> test sent ✓ check your channel</span>';
+        status.innerHTML = '<span class="text-green">Test webhook dispatched</span>';
     } catch (e) {
-        status.innerHTML = '<span class="text-red">> error: ' + escapeHtml(e.message) + '</span>';
+        status.innerHTML = '<span class="text-red">Error: ' + escapeHtml(e.message) + '</span>';
     }
 }
 
-
-
-
-// ─── Settings: Passthrough ───
+// --- Settings: Passthrough ---
 async function loadPassthroughSettings() {
     try {
         const [pt, cfg] = await Promise.all([api('/api/settings/passthrough'), api('/api/config')]);
@@ -159,45 +292,49 @@ async function loadPassthroughSettings() {
         const container = document.getElementById('passthroughSettings');
         if (!container) return;
         container.innerHTML = `
-            <div class="setting-row" style="margin-bottom:12px">
-                <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer">
+            <div class="form-row">
+                <label class="check-label">
                     <input type="checkbox" id="passthroughEnabled" ${pt.enabled ? 'checked' : ''} />
-                    <strong>Enable passthrough</strong>
+                    <span>Expose ticked providers' full catalog in /v1/models</span>
                 </label>
-                <div class="muted" style="font-size:11px;margin-top:4px">
-                    When ON, any model from ticked providers' full catalog is routable + listed in /v1/models.
-                    Unticked providers expose only their direct aliases.
-                </div>
             </div>
-            <div style="display:flex;flex-wrap:wrap;gap:8px">
+            <div class="passthrough-grid">
                 ${providers.map(pn => `
-                    <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer">
+                    <label class="passthrough-chip">
                         <input type="checkbox" class="passthrough-prov" value="${escapeHtml(pn)}" ${allowed.has(pn) ? 'checked' : ''} ${!pt.enabled ? 'disabled' : ''} />
-                        ${escapeHtml(pn)}
+                        <span>${escapeHtml(pn)}</span>
                     </label>`).join('')}
             </div>
-            <button class="term-btn-sm" style="margin-top:10px" onclick="savePassthrough()">[SAVE]</button>
+            <div class="form-actions">
+                <button class="term-btn" type="button" onclick="savePassthrough()">Save Passthrough</button>
+            </div>
         `;
         const toggle = document.getElementById('passthroughEnabled');
-        toggle.addEventListener('change', () => {
-            document.querySelectorAll('.passthrough-prov').forEach(cb => cb.disabled = !toggle.checked);
-        });
+        if (toggle) {
+            toggle.addEventListener('change', () => {
+                document.querySelectorAll('.passthrough-prov').forEach(cb => { cb.disabled = !toggle.checked; });
+            });
+        }
     } catch (e) { console.error('Passthrough load failed:', e); }
 }
 
 async function savePassthrough() {
-    const enabled = document.getElementById('passthroughEnabled').checked;
+    const toggle = document.getElementById('passthroughEnabled');
+    const enabled = toggle ? toggle.checked : false;
     const providers = [...document.querySelectorAll('.passthrough-prov:checked')].map(cb => cb.value);
     try {
         await api('/api/settings/passthrough', {
             method: 'PUT',
             body: JSON.stringify({ enabled, providers }),
         });
+        uiToast('Passthrough settings saved');
         loadPassthroughSettings();
-    } catch (e) { alert(`Failed: ${e.message}`); }
+    } catch (e) {
+        uiToast(`Passthrough update failed: ${e.message}`, 'error');
+    }
 }
 
-// ─── Settings: User-Agent Harness ───
+// --- Settings: User-Agent Harness ---
 let _uaPresets = {};
 let _headerProfiles = {};
 
@@ -207,13 +344,9 @@ async function loadUserAgentSettings() {
         _uaPresets = data.presets || {};
         _headerProfiles = data.header_profiles || {};
         const sel = document.getElementById('uaPreset');
-        if (sel) {
-            sel.value = data.mode || 'fllmingo';
-        }
+        if (sel) sel.value = data.mode || 'fllmingo';
         const customInput = document.getElementById('uaCustomValue');
-        if (customInput) {
-            customInput.value = data.custom_value || '';
-        }
+        if (customInput) customInput.value = data.custom_value || '';
         onUaPresetChange();
     } catch (e) {
         console.error('Failed to load User-Agent settings:', e);
@@ -225,9 +358,7 @@ function onUaPresetChange() {
     const customRow = document.getElementById('uaCustomRow');
     if (!sel) return;
     const mode = sel.value;
-    if (customRow) {
-        customRow.style.display = (mode === 'custom') ? 'block' : 'none';
-    }
+    if (customRow) customRow.style.display = (mode === 'custom') ? 'block' : 'none';
     updateUaPreview();
 }
 
@@ -238,20 +369,20 @@ function updateUaPreview() {
     if (!sel || !preview) return;
 
     const mode = sel.value;
-    let headers = { "Content-Type": "application/json" };
+    let headers = { 'Content-Type': 'application/json' };
 
     if (mode === 'passthrough') {
-        preview.textContent = '[Passthrough mode: uses incoming request User-Agent / headers]';
+        preview.textContent = '[Passthrough mode: forwards incoming client User-Agent header]';
         return;
     } else if (mode === 'custom') {
         const val = customInput ? (customInput.value.trim() || 'FLLMingo/1.0 (LLM-Router)') : 'FLLMingo/1.0 (LLM-Router)';
-        headers["User-Agent"] = val;
+        headers['User-Agent'] = val;
     } else if (_headerProfiles[mode]) {
         headers = { ...headers, ..._headerProfiles[mode] };
     } else if (_uaPresets[mode]) {
-        headers["User-Agent"] = _uaPresets[mode];
+        headers['User-Agent'] = _uaPresets[mode];
     } else {
-        headers["User-Agent"] = 'FLLMingo/1.0 (LLM-Router)';
+        headers['User-Agent'] = 'FLLMingo/1.0 (LLM-Router)';
     }
 
     const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}`);
@@ -271,34 +402,35 @@ async function saveUserAgentSettings() {
         if (status) status.innerHTML = '<span class="muted">Saving...</span>';
         await api('/api/settings/user-agent', {
             method: 'PUT',
-            body: JSON.stringify({ mode, custom_value })
+            body: JSON.stringify({ mode, custom_value }),
         });
-        if (status) status.innerHTML = '<span style="color:var(--color-green,#00ff88)">Saved User-Agent setting!</span>';
+        if (status) status.innerHTML = '<span class="text-green">Saved User-Agent harness</span>';
         setTimeout(() => { if (status) status.innerHTML = ''; }, 3000);
         loadUserAgentSettings();
     } catch (e) {
-        if (status) status.innerHTML = `<span style="color:var(--color-red,#ff4444)">Error: ${escapeHtml(e.message)}</span>`;
+        if (status) status.innerHTML = `<span class="text-red">Error: ${escapeHtml(e.message)}</span>`;
     }
 }
 
-// ─── Settings: Budget ───
+// --- Settings: Budget (populates all 5 fields unconditionally) ---
 async function loadBudget() {
     try {
         const data = await api('/api/budget/status');
-        if (!data.enabled) {
-            document.getElementById('budgetEnabled').checked = false;
-            return;
-        }
-        document.getElementById('budgetEnabled').checked = true;
-        document.getElementById('budgetDaily').value = data.daily.limit;
-        document.getElementById('budgetMonthly').value = data.monthly.limit;
-        document.getElementById('budgetAlertAt').value = data.alert_at_percent;
-        // Render usage
-        const dailyPct = data.daily.limit > 0 ? (data.daily.used / data.daily.limit * 100).toFixed(1) : 0;
-        const monthlyPct = data.monthly.limit > 0 ? (data.monthly.used / data.monthly.limit * 100).toFixed(1) : 0;
+        document.getElementById('budgetEnabled').checked = Boolean(data.enabled);
+        document.getElementById('budgetDaily').value = data.daily?.limit ?? 0;
+        document.getElementById('budgetMonthly').value = data.monthly?.limit ?? 0;
+        document.getElementById('budgetAlertAt').value = data.alert_at_percent ?? 80;
+        document.getElementById('budgetAutoPause').checked = (data.auto_pause === true);
+
+        const dUsed = Number(data.daily?.used || 0);
+        const dLim = Number(data.daily?.limit || 0);
+        const mUsed = Number(data.monthly?.used || 0);
+        const mLim = Number(data.monthly?.limit || 0);
+        const dailyPct = dLim > 0 ? (dUsed / dLim * 100).toFixed(1) : '0.0';
+        const monthlyPct = mLim > 0 ? (mUsed / mLim * 100).toFixed(1) : '0.0';
         document.getElementById('budgetUsage').innerHTML = `
-            <div class="muted" style="font-size:11px">DAILY: $${data.daily.used.toFixed(2)} / $${data.daily.limit.toFixed(2)} (${dailyPct}%)</div>
-            <div class="muted" style="font-size:11px;margin-top:4px">MONTHLY: $${data.monthly.used.toFixed(2)} / $${data.monthly.limit.toFixed(2)} (${monthlyPct}%)</div>
+            <div class="muted">Daily: $${dUsed.toFixed(2)} / $${dLim.toFixed(2)} (${dailyPct}%)</div>
+            <div class="muted">Monthly: $${mUsed.toFixed(2)} / $${mLim.toFixed(2)} (${monthlyPct}%)</div>
         `;
     } catch (e) { console.error('Budget load failed:', e); }
 }
@@ -316,77 +448,43 @@ async function saveBudget() {
                 auto_pause: document.getElementById('budgetAutoPause').checked,
             }),
         });
-        status.innerHTML = '<span class="text-green">> budget saved ✓</span>';
+        status.innerHTML = '<span class="text-green">Budget saved</span>';
         await loadBudget();
         setTimeout(() => { status.textContent = ''; }, 3000);
     } catch (e) {
-        status.innerHTML = '<span class="text-red">> error: ' + escapeHtml(e.message) + '</span>';
+        status.innerHTML = '<span class="text-red">Error: ' + escapeHtml(e.message) + '</span>';
     }
 }
 
-// ─── Settings: Health Probes ───
-async function saveHealthProbe() {
-    const status = document.getElementById('probeStatus');
-    try {
-        // Health probe stored in raw config — use config endpoint to update
-        const cfg = await api('/api/config');
-        cfg.health_probe = {
-            enabled: document.getElementById('probeEnabled').checked,
-            interval_seconds: parseInt(document.getElementById('probeInterval').value, 10) || 300,
-        };
-        await api('/api/config', {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/x-yaml' },
-            body: jsonToYaml(cfg),
-        });
-        status.innerHTML = '<span class="text-green">> health probe saved ✓</span>';
-        setTimeout(() => { status.textContent = ''; }, 3000);
-    } catch (e) {
-        status.innerHTML = '<span class="text-red">> error: ' + escapeHtml(e.message) + '</span>';
-    }
-}
-
-// Simple JSON to YAML helper for the config endpoint
-function jsonToYaml(obj, indent) {
-    indent = indent || 0;
-    const pad = '  '.repeat(indent);
-    let yaml = '';
-    if (Array.isArray(obj)) {
-        for (const item of obj) {
-            if (typeof item === 'object' && item !== null) {
-                yaml += pad + '-\n' + jsonToYaml(item, indent + 1);
-            } else {
-                yaml += pad + '- ' + JSON.stringify(item) + '\n';
-            }
-        }
-    } else if (typeof obj === 'object' && obj !== null) {
-        for (const [k, v] of Object.entries(obj)) {
-            if (Array.isArray(v) || (typeof v === 'object' && v !== null)) {
-                yaml += pad + k + ':\n' + jsonToYaml(v, indent + 1);
-            } else {
-                yaml += pad + k + ': ' + JSON.stringify(v) + '\n';
-            }
-        }
-    } else {
-        yaml += JSON.stringify(obj);
-    }
-    return yaml;
-}
-
-
-// ─── Settings: Load Health Probe state ───
+// --- Settings: Health Probes (uses dedicated /api/settings/health-probe) ---
 async function loadHealthProbe() {
     try {
-        const cfg = await api('/api/config');
-        const hp = (cfg && cfg.health_probe) || {};
+        const hp = await api('/api/settings/health-probe');
         const en = document.getElementById('probeEnabled');
         const iv = document.getElementById('probeInterval');
-        if (en) en.checked = !!hp.enabled;
+        if (en) en.checked = Boolean(hp.enabled);
         if (iv) iv.value = hp.interval_seconds || 300;
     } catch (e) { console.error('Health probe load failed:', e); }
 }
 
-// ─── Settings: Backup / Restore ───
+async function saveHealthProbe() {
+    const status = document.getElementById('probeStatus');
+    try {
+        await api('/api/settings/health-probe', {
+            method: 'PUT',
+            body: JSON.stringify({
+                enabled: document.getElementById('probeEnabled').checked,
+                interval_seconds: Math.max(60, parseInt(document.getElementById('probeInterval').value, 10) || 300),
+            }),
+        });
+        status.innerHTML = '<span class="text-green">Health probe saved</span>';
+        setTimeout(() => { status.textContent = ''; }, 3000);
+    } catch (e) {
+        status.innerHTML = '<span class="text-red">Error: ' + escapeHtml(e.message) + '</span>';
+    }
+}
+
+// --- Settings: Backup / Restore ---
 async function downloadBackup() {
     const status = document.getElementById('backupStatus');
     try {
@@ -404,37 +502,41 @@ async function downloadBackup() {
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-        status.innerHTML = '<span class="text-green">> backup downloaded ✓</span>';
+        status.innerHTML = '<span class="text-green">Backup downloaded</span>';
         setTimeout(() => { status.textContent = ''; }, 3000);
     } catch (e) {
-        status.innerHTML = '<span class="text-red">> error: ' + escapeHtml(e.message) + '</span>';
+        status.innerHTML = '<span class="text-red">Error: ' + escapeHtml(e.message) + '</span>';
     }
 }
 
 async function restoreBackup(event) {
     const status = document.getElementById('backupStatus');
-    const file = event.target.files[0];
+    const file = event.target.files && event.target.files[0];
     if (!file) return;
-    if (!confirm('Restore config from this file? Current config will be overwritten.')) {
-        event.target.value = '';
-        return;
-    }
     try {
+        const ok = await uiConfirm(
+            `Restore router configuration from "${file.name}"? Current config will be overwritten.`,
+            'Restore Configuration',
+            true
+        );
+        if (!ok) return;
         const text = await file.text();
         await api('/api/restore', {
             method: 'POST',
             body: JSON.stringify({ config: text }),
         });
-        status.innerHTML = '<span class="text-green">> config restored ✓ reload page</span>';
+        status.innerHTML = '<span class="text-green">Config restored and hot-reloaded</span>';
+        uiToast('Configuration restored');
         setTimeout(() => { if (status) status.textContent = ''; }, 5000);
     } catch (e) {
-        status.innerHTML = '<span class="text-red">> error: ' + escapeHtml(e.message) + '</span>';
+        status.innerHTML = '<span class="text-red">Error: ' + escapeHtml(e.message) + '</span>';
         setTimeout(() => { if (status) status.textContent = ''; }, 5000);
+    } finally {
+        event.target.value = '';
     }
-    event.target.value = '';
 }
 
-// ─── Settings: Export Logs ───
+// --- Settings: Export Logs ---
 async function exportLogs() {
     const format = document.getElementById('exportFormat').value;
     const days = parseInt(document.getElementById('exportDays').value, 10) || 7;
@@ -452,29 +554,30 @@ async function exportLogs() {
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
+        uiToast(`Exported ${days}d logs as ${format.toUpperCase()}`);
     } catch (e) {
-        alert('Export failed: ' + e.message);
+        uiToast('Export failed: ' + e.message, 'error');
     }
 }
 
-// ─── Settings: Latency Stats ───
+// --- Settings: Latency Stats ---
 async function loadLatency() {
     try {
         const period = document.getElementById('latencyPeriod')?.value || '7d';
         const data = await api(`/api/stats/latency?period=${period}`);
         const tbody = document.getElementById('latencyBody');
         if (!data.providers || !data.providers.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="muted">No data for this period</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="muted">No latency samples for this window</td></tr>';
             return;
         }
         tbody.innerHTML = data.providers.map(p => `
             <tr>
                 <td>${escapeHtml(p.provider)}</td>
-                <td>${p.count}</td>
-                <td>${p.p50}ms</td>
-                <td class="${p.p95 > 5000 ? 'text-amber' : ''}">${p.p95}ms</td>
-                <td class="${p.p99 > 10000 ? 'text-red' : ''}">${p.p99}ms</td>
-                <td class="muted">${p.avg}ms</td>
+                <td class="num">${formatNumber(p.count)}</td>
+                <td class="num">${p.p50}ms</td>
+                <td class="num ${p.p95 > 5000 ? 'text-amber' : ''}">${p.p95}ms</td>
+                <td class="num ${p.p99 > 10000 ? 'text-red' : ''}">${p.p99}ms</td>
+                <td class="num muted">${p.avg}ms</td>
             </tr>
         `).join('');
     } catch (e) {
@@ -484,7 +587,7 @@ async function loadLatency() {
     }
 }
 
-// ─── Settings: Prompt Templates ───
+// --- Settings: Prompt Templates (delegated actions) ---
 let _editingTemplate = null;
 
 async function loadTemplates() {
@@ -492,17 +595,17 @@ async function loadTemplates() {
         const templates = await api('/api/templates');
         const tbody = document.getElementById('templatesBody');
         if (!templates.length) {
-            tbody.innerHTML = '<tr><td colspan="4" class="muted">No templates yet</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="4" class="muted">No system templates configured</td></tr>';
             return;
         }
         tbody.innerHTML = templates.map(t => `
             <tr>
-                <td class="text-cyan">${escapeHtml(t.name)}</td>
-                <td class="muted">${escapeHtml(t.description || '')}</td>
-                <td>${escapeHtml(t.model || '—')}</td>
-                <td>
-                    <button class="term-btn-sm" onclick="editTemplate('${escapeAttr(t.name)}')">[EDIT]</button>
-                    <button class="term-btn-sm btn-danger" onclick="deleteTemplate('${escapeAttr(t.name)}')">[DEL]</button>
+                <td class="text-cyan"><code>${escapeHtml(t.name)}</code></td>
+                <td class="muted">${escapeHtml(t.description || '-')}</td>
+                <td><code>${escapeHtml(t.model || '-')}</code></td>
+                <td class="num">
+                    <button class="term-btn-sm" type="button" data-action="edit-template" data-name="${escapeHtml(t.name)}">Edit</button>
+                    <button class="term-btn-sm btn-danger" type="button" data-action="delete-template" data-name="${escapeHtml(t.name)}">Delete</button>
                 </td>
             </tr>
         `).join('');
@@ -515,7 +618,7 @@ async function loadTemplates() {
 
 function showCreateTemplate() {
     _editingTemplate = null;
-    document.getElementById('templateModalTitle').textContent = 'NEW TEMPLATE';
+    document.getElementById('templateModalTitle').textContent = 'New Template';
     document.getElementById('tplName').value = '';
     document.getElementById('tplName').disabled = false;
     document.getElementById('tplDesc').value = '';
@@ -523,28 +626,32 @@ function showCreateTemplate() {
     document.getElementById('tplModel').value = '';
     document.getElementById('tplTemp').value = '';
     document.getElementById('tplMaxTokens').value = '';
-    document.getElementById('templateModal').style.display = 'flex';
+    openModal('templateModal');
 }
 
 async function editTemplate(name) {
-    const templates = await api('/api/templates');
-    const t = templates.find(x => x.name === name);
-    if (!t) return;
-    _editingTemplate = name;
-    document.getElementById('templateModalTitle').textContent = 'EDIT TEMPLATE';
-    document.getElementById('tplName').value = t.name;
-    document.getElementById('tplName').disabled = true;
-    document.getElementById('tplDesc').value = t.description || '';
-    document.getElementById('tplSystem').value = t.system_prompt || '';
-    document.getElementById('tplModel').value = t.model || '';
-    document.getElementById('tplTemp').value = t.temperature ?? '';
-    document.getElementById('tplMaxTokens').value = t.max_tokens ?? '';
-    document.getElementById('templateModal').style.display = 'flex';
+    try {
+        const templates = await api('/api/templates');
+        const t = templates.find(x => x.name === name);
+        if (!t) return;
+        _editingTemplate = name;
+        document.getElementById('templateModalTitle').textContent = `Edit Template: ${name}`;
+        document.getElementById('tplName').value = t.name;
+        document.getElementById('tplName').disabled = true;
+        document.getElementById('tplDesc').value = t.description || '';
+        document.getElementById('tplSystem').value = t.system_prompt || '';
+        document.getElementById('tplModel').value = t.model || '';
+        document.getElementById('tplTemp').value = t.temperature ?? '';
+        document.getElementById('tplMaxTokens').value = t.max_tokens ?? '';
+        openModal('templateModal');
+    } catch (e) {
+        uiToast('Failed to load template: ' + e.message, 'error');
+    }
 }
 
 async function saveTemplate() {
     const name = document.getElementById('tplName').value.trim();
-    if (!name) return alert('Name is required');
+    if (!name) { uiToast('Template name is required', 'warn'); return; }
     const body = {
         name,
         description: document.getElementById('tplDesc').value,
@@ -565,57 +672,35 @@ async function saveTemplate() {
             await api('/api/templates', { method: 'POST', body: JSON.stringify(body) });
         }
         closeModal('templateModal');
+        uiToast('Template saved');
         loadTemplates();
-    } catch (e) { alert('Failed: ' + e.message); }
+    } catch (e) {
+        uiToast('Save failed: ' + e.message, 'error');
+    }
 }
 
 async function deleteTemplate(name) {
-    if (!confirm(`Delete template "${name}"?`)) return;
+    const ok = await uiConfirm(`Delete prompt template "${name}"?`, 'Delete Template', true);
+    if (!ok) return;
     try {
         await api(`/api/templates/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        uiToast(`Deleted template "${name}"`);
         loadTemplates();
-    } catch (e) { alert('Failed: ' + e.message); }
-}
-
-
-
-
-// ─── Hamburger nav menu ───
-function toggleNavMenu() {
-    const menu = document.getElementById('navMoreMenu');
-    if (!menu) return;
-    menu.style.display = menu.style.display === 'none' ? 'flex' : 'none';
-}
-
-// Close menu when clicking outside
-document.addEventListener('click', (e) => {
-    const wrap = document.querySelector('.nav-more-wrap');
-    const menu = document.getElementById('navMoreMenu');
-    if (wrap && menu && !wrap.contains(e.target)) {
-        menu.style.display = 'none';
+    } catch (e) {
+        uiToast('Delete failed: ' + e.message, 'error');
     }
-});
-
-// Highlight ≡ when one of its pages is active
-function updateNavMoreState() {
-    const moreBtn = document.querySelector('.nav-more-btn');
-    const menu = document.getElementById('navMoreMenu');
-    if (!moreBtn || !menu) return;
-    const hasActive = menu.querySelector('.nav-tab.active');
-    moreBtn.classList.toggle('has-active', !!hasActive);
 }
 
-
-
-
-// ─── Theme system (unified) ───
+// --- Theme System (preserves inline SVG icon & updates --bg theme-color) ---
 const FLLMINGO_THEMES = ['dark', 'light', 'vscode', 'amoled', 'solarized', 'nord'];
 const FLLMINGO_THEME_KEY = 'fllmingo-theme';
 
 function applyTheme(name, persist = true) {
     const theme = FLLMINGO_THEMES.includes(name) ? name : 'dark';
     document.documentElement.setAttribute('data-theme', theme);
-    if (persist) localStorage.setItem(FLLMINGO_THEME_KEY, theme);
+    if (persist) {
+        try { localStorage.setItem(FLLMINGO_THEME_KEY, theme); } catch (_) {}
+    }
 
     document.querySelectorAll('.theme-card').forEach(card => {
         const selected = card.dataset.themeVal === theme;
@@ -623,17 +708,27 @@ function applyTheme(name, persist = true) {
         card.setAttribute('aria-pressed', selected ? 'true' : 'false');
     });
 
-    const toggle = document.querySelector('.theme-toggle[onclick="toggleTheme()"]');
-    if (toggle) {
-        const labels = { dark: 'Dark', light: 'Light', vscode: 'VS Code', amoled: 'AMOLED', solarized: 'Solarized', nord: 'Nord' };
-        toggle.textContent = theme === 'light' ? '♆' : '◐';
-        toggle.title = 'Theme: ' + labels[theme] + '. Click to cycle.';
-        toggle.setAttribute('aria-label', 'Current theme ' + labels[theme] + '; switch theme');
+    const toggleBtn = document.getElementById('themeToggle');
+    const toggleIcon = document.getElementById('themeToggleIcon');
+    if (toggleIcon) {
+        toggleIcon.setAttribute('href', theme === 'light' ? '#sprite-sun' : '#sprite-moon');
+    }
+    if (toggleBtn) {
+        const labels = {
+            dark: 'Tactical Dark',
+            light: 'Clean Light',
+            vscode: 'VS Code',
+            amoled: 'Obsidian',
+            solarized: 'Solarized',
+            nord: 'Nord',
+        };
+        toggleBtn.title = `Theme: ${labels[theme]} (click to cycle)`;
+        toggleBtn.setAttribute('aria-label', `Current theme ${labels[theme]}; switch theme`);
     }
 
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) {
-        const canvas = getComputedStyle(document.documentElement).getPropertyValue('--bg-deep').trim();
+        const canvas = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
         if (canvas) meta.setAttribute('content', canvas);
     }
 
@@ -657,10 +752,7 @@ function toggleTheme() {
     applyTheme(FLLMINGO_THEMES[(index + 1) % FLLMINGO_THEMES.length], true);
 }
 
-
-
-
-// ─── Public Model Aliases (direct only — specific provider+model) ───
+// --- Public Model Aliases (delegated actions) ---
 let _editingAlias = null;
 
 async function loadAliases() {
@@ -668,19 +760,19 @@ async function loadAliases() {
         const aliases = await api('/api/aliases');
         const tbody = document.getElementById('aliasesBody');
         if (!aliases.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="muted">No aliases yet. Click [+ NEW ALIAS] to create one — direct routes to a specific provider+model, retries on transient failures, no fallback.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="muted">No aliases configured yet. Click + New Alias to pin a direct model route.</td></tr>';
             return;
         }
         tbody.innerHTML = aliases.map(a => `
             <tr>
                 <td class="text-cyan"><code>${escapeHtml(a.name)}</code></td>
                 <td><code>${escapeHtml(a.provider || '?')}/${escapeHtml(a.model || '?')}</code></td>
-                <td>${a.max_retries ?? 2}</td>
+                <td class="num">${a.max_retries ?? 2}</td>
                 <td>${escapeHtml(a.display_name || a.name)}</td>
-                <td class="muted">${escapeHtml(a.description || '—')}</td>
-                <td>
-                    <button class="term-btn-sm" onclick="editAlias('${escapeAttr(a.name)}')">[EDIT]</button>
-                    <button class="term-btn-sm btn-danger" onclick="deleteAlias('${escapeAttr(a.name)}')">[DEL]</button>
+                <td class="muted">${escapeHtml(a.description || '-')}</td>
+                <td class="num">
+                    <button class="term-btn-sm" type="button" data-action="edit-alias" data-name="${escapeHtml(a.name)}">Edit</button>
+                    <button class="term-btn-sm btn-danger" type="button" data-action="delete-alias" data-name="${escapeHtml(a.name)}">Delete</button>
                 </td>
             </tr>
         `).join('');
@@ -717,7 +809,7 @@ async function populateAliasModelDropdown() {
 
 async function showCreateAlias() {
     _editingAlias = null;
-    document.getElementById('aliasModalTitle').textContent = 'NEW ALIAS';
+    document.getElementById('aliasModalTitle').textContent = 'New Alias';
     document.getElementById('aliasName').value = '';
     document.getElementById('aliasName').disabled = false;
     document.getElementById('aliasDisplay').value = '';
@@ -727,16 +819,16 @@ async function showCreateAlias() {
     document.getElementById('aliasMaxRetries').value = 2;
     document.getElementById('aliasStatus').textContent = '';
     await _populateAliasProviderDropdown('');
-    document.getElementById('aliasModal').style.display = 'flex';
+    openModal('aliasModal');
 }
 
 async function editAlias(name) {
     try {
         const aliases = await api('/api/aliases');
         const a = aliases.find(x => x.name === name);
-        if (!a) return alert('Alias not found');
+        if (!a) { uiToast('Alias not found', 'error'); return; }
         _editingAlias = name;
-        document.getElementById('aliasModalTitle').textContent = `EDIT ALIAS — ${name}`;
+        document.getElementById('aliasModalTitle').textContent = `Edit Alias: ${name}`;
         document.getElementById('aliasName').value = a.name;
         document.getElementById('aliasName').disabled = false;
         document.getElementById('aliasDisplay').value = a.display_name || '';
@@ -747,20 +839,22 @@ async function editAlias(name) {
         document.getElementById('aliasModel').value = a.model || '';
         document.getElementById('aliasMaxRetries').value = a.max_retries ?? 2;
         await populateAliasModelDropdown();
-        document.getElementById('aliasModal').style.display = 'flex';
-    } catch (e) { alert('Failed: ' + e.message); }
+        openModal('aliasModal');
+    } catch (e) {
+        uiToast('Failed to load alias: ' + e.message, 'error');
+    }
 }
 
 async function saveAlias() {
     const name = document.getElementById('aliasName').value.trim();
     const status = document.getElementById('aliasStatus');
-    if (!name) { status.innerHTML = '<span class="text-red">> name is required</span>'; return; }
+    if (!name) { status.innerHTML = '<span class="text-red">Alias public name is required</span>'; return; }
 
     const provider = document.getElementById('aliasProvider').value;
     const model = document.getElementById('aliasModel').value.trim();
     const maxRetries = parseInt(document.getElementById('aliasMaxRetries').value, 10);
-    if (!provider) { status.innerHTML = '<span class="text-red">> provider required</span>'; return; }
-    if (!model) { status.innerHTML = '<span class="text-red">> model required</span>'; return; }
+    if (!provider) { status.innerHTML = '<span class="text-red">Provider is required</span>'; return; }
+    if (!model) { status.innerHTML = '<span class="text-red">Upstream model ID is required</span>'; return; }
 
     const body = {
         provider,
@@ -783,72 +877,144 @@ async function saveAlias() {
             await api('/api/aliases', { method: 'POST', body: JSON.stringify(body) });
         }
         closeModal('aliasModal');
+        uiToast('Alias saved');
         loadAliases();
     } catch (e) {
-        status.innerHTML = '<span class="text-red">> ' + escapeHtml(e.message) + '</span>';
+        status.innerHTML = '<span class="text-red">' + escapeHtml(e.message) + '</span>';
     }
 }
 
 async function deleteAlias(name) {
-    if (!confirm(`Delete alias "${name}"? Clients calling this name will start getting 404s.`)) return;
+    const ok = await uiConfirm(
+        `Delete alias "${name}"? Clients requesting "${name}" will receive 404 responses.`,
+        'Delete Public Alias',
+        true
+    );
+    if (!ok) return;
     try {
         await api(`/api/aliases/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        uiToast(`Deleted alias "${name}"`);
         loadAliases();
-    } catch (e) { alert('Failed: ' + e.message); }
+    } catch (e) {
+        uiToast('Delete failed: ' + e.message, 'error');
+    }
 }
 
-
-// ─── Boot sequence (arcade BIOS) ───
+// --- Fast Tactical Boot Fade (240ms, skipped when already signed in or reduced-motion) ---
 function runBootSequence() {
     const screen = document.getElementById('bootScreen');
     const text = document.getElementById('bootText');
     if (!screen || !text) return;
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce) { screen.classList.add('hidden'); return; }
-    const lines = [
-        'FLLMINGO BIOS v1.3',
-        '64K ROUTER RAM ............. OK',
-        'PIXEL PIPELINE ............. OK',
-        'PROVIDER BUS ............... OK',
-        'FLAMINGO SPRITE ............ OK',
-        'READY.'
-    ];
-    lines.forEach((l, i) => {
-        const div = document.createElement('div');
-        div.className = 'boot-line' + (i === 0 ? '' : '');
-        div.textContent = l;
-        text.appendChild(div);
-        setTimeout(() => div.classList.add('show'), 120 * i);
-    });
-    setTimeout(() => screen.classList.add('hidden'), 120 * lines.length + 450);
+    if (reduce || getDashboardToken()) {
+        screen.classList.add('hidden');
+        return;
+    }
+    const div = document.createElement('div');
+    div.className = 'boot-line show';
+    div.textContent = 'fllmingo // initializing control plane';
+    text.appendChild(div);
+    setTimeout(() => screen.classList.add('hidden'), 240);
 }
 
-// ─── Init ───
+// --- Delegated Click Listeners & Global Modal Keyboard/Backdrop Dismissal ---
+function initGlobalDelegation() {
+    if (_delegationInitialized) return;
+    _delegationInitialized = true;
+
+    document.addEventListener('click', (e) => {
+        // 1. Click outside modal box on .modal-overlay closes modal
+        if (e.target && e.target.classList && e.target.classList.contains('modal-overlay')) {
+            if (e.target.id === 'confirmModal') {
+                _resolveConfirm(false);
+            } else {
+                e.target.style.display = 'none';
+            }
+            return;
+        }
+
+        // 2. Delegated data-action buttons
+        const btn = e.target.closest('[data-action]');
+        if (btn) {
+            const action = btn.dataset.action;
+            const name = btn.dataset.name || '';
+            const id = btn.dataset.id || '';
+            if (action === 'edit-provider') editProvider(name);
+            else if (action === 'delete-provider') deleteProvider(name);
+            else if (action === 'reset-provider') unquarantineProvider(name);
+            else if (action === 'edit-alias') editAlias(name);
+            else if (action === 'delete-alias') deleteAlias(name);
+            else if (action === 'edit-template') editTemplate(name);
+            else if (action === 'delete-template') deleteTemplate(name);
+            else if (action === 'renew-key') renewKey(Number(id));
+            else if (action === 'revoke-key') revokeKey(Number(id));
+            return;
+        }
+
+        // 3. Request Logs row click -> Inspector
+        const logRow = e.target.closest('tr[data-inspect-id]');
+        if (logRow) {
+            inspectRequest(Number(logRow.dataset.inspectId));
+            return;
+        }
+
+        // 4. Catalog row click -> Expand detail
+        const catRow = e.target.closest('tr.cat-row[data-detail]');
+        if (catRow) {
+            toggleCatalogDetail(catRow.dataset.detail);
+        }
+    });
+
+    // Escape closes topmost open modal or mobile drawer
+    window.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        const modals = Array.from(document.querySelectorAll('.modal-overlay'))
+            .filter(m => m.style.display && m.style.display !== 'none');
+        if (modals.length) {
+            const top = modals[modals.length - 1];
+            if (top.id === 'confirmModal') _resolveConfirm(false);
+            else top.style.display = 'none';
+            return;
+        }
+        closeSidebar();
+    });
+
+    // Unified 768px mobile drawer breakpoint
+    window.addEventListener('resize', () => {
+        if (window.innerWidth > 768) closeSidebar();
+    });
+}
+
+// --- Idempotent Init ---
 function initApp() {
     initTheme();
     initNav();
+    initGlobalDelegation();
     connectWS();
     loadLogoVersion();
     loadStatus();
     loadUsage();
-    refreshInterval = setInterval(() => { loadStatus(); loadUsage(); }, 5000);
+    if (refreshInterval) clearInterval(refreshInterval);
+    refreshInterval = setInterval(() => {
+        loadStatus();
+        loadUsage();
+    }, 5000);
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    initTheme();
+    initGlobalDelegation();
     runBootSequence();
-    // initTheme() called inside initApp() handles theme restore
 
-    // Check if already authenticated (e.g. page refresh with session token)
     const existingToken = getDashboardToken();
     if (existingToken) {
-        // Verify token is still valid
         fetch('/api/status', { headers: { 'X-Dashboard-Token': existingToken } })
             .then(res => {
                 if (res.ok) {
                     hideLogin();
                     initApp();
                 } else {
-                    sessionStorage.removeItem('llm-router-dashboard-token');
+                    clearDashboardToken();
                     showLogin();
                 }
             })
@@ -858,16 +1024,15 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
-// ─── Theme Toggle ───
-// ─── Navigation ───
+// --- Navigation (idempotent listener attachment) ---
 function initNav() {
+    if (_navInitialized) return;
+    _navInitialized = true;
     document.querySelectorAll('.nav-tab, .bn-tab').forEach(btn => {
-        // Skip the hamburger button (has no data-page)
-        if (btn.classList.contains('nav-more-btn')) return;
+        if (!btn.dataset.page) return;
         btn.addEventListener('click', () => switchPage(btn.dataset.page));
     });
 }
-
 
 function closeSidebar() {
     const sb = document.getElementById('sidebar');
@@ -876,20 +1041,12 @@ function closeSidebar() {
     if (bd) bd.classList.remove('show');
 }
 
-window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeSidebar();
-});
-
-window.addEventListener('resize', () => {
-    if (window.innerWidth > 959) closeSidebar();
-});
-
 function toggleSidebar() {
     const sb = document.getElementById('sidebar');
     const bd = document.getElementById('sidebarBackdrop');
     if (!sb) return;
-    sb.classList.toggle('open');
-    if (bd) bd.classList.toggle('show', sb.classList.contains('open'));
+    const isOpen = sb.classList.toggle('open');
+    if (bd) bd.classList.toggle('show', isOpen);
 }
 
 function burstActiveNav(page) {
@@ -898,69 +1055,79 @@ function burstActiveNav(page) {
     active.classList.remove('nav-burst');
     void active.offsetWidth;
     active.classList.add('nav-burst');
-    setTimeout(() => active.classList.remove('nav-burst'), 520);
+    setTimeout(() => active.classList.remove('nav-burst'), 380);
 }
 
 function switchPage(page) {
- if (!page) return; // Guard against undefined (e.g. hamburger button)
- currentPage = page;
- document.querySelectorAll('.nav-tab, .bn-tab').forEach(t => {
- if (t.classList.contains('nav-more-btn')) return;
- t.classList.toggle('active', t.dataset.page === page);
- });
- document.querySelectorAll('.page').forEach(p => {
- p.classList.toggle('active', p.id === `page-${page}`);
- });
- burstActiveNav(page);
- // Close mobile drawer after picking a page
- if (window.innerWidth <= 959) closeSidebar();
- switch (page) {
- case 'status': loadStatus(); loadUsage(); rehydrateLiveFeed(); break;
- case 'providers': loadProviders(); break;
- case 'tiers': loadTiers(); loadAliases(); break;
- case 'logs': loadLogs(); break;
- case 'catalog': loadCatalog(); break;
- case 'leaderboard': loadLeaderboard(); break;
- case 'config': loadConfig(); break;
- case 'settings':
-  loadApiKeys();
-  loadIntegrations();
-  loadUserAgentSettings();
-  loadPassthroughSettings();
-  loadBudget();
-  loadLatency();
-  loadTemplates();
-  loadHealthProbe();
+    if (!page) return;
+    currentPage = page;
+    document.querySelectorAll('.nav-tab, .bn-tab').forEach(t => {
+        if (!t.dataset.page) return;
+        t.classList.toggle('active', t.dataset.page === page);
+    });
+    document.querySelectorAll('.page').forEach(p => {
+        p.classList.toggle('active', p.id === `page-${page}`);
+    });
+    burstActiveNav(page);
+    closeSidebar();
+
+    switch (page) {
+        case 'status': loadStatus(); loadUsage(); rehydrateLiveFeed(); break;
+        case 'providers': loadProviders(); break;
+        case 'tiers': loadTiers(); loadAliases(); break;
+        case 'logs': loadLogs(); break;
+        case 'catalog': loadCatalog(); break;
+        case 'leaderboard': loadLeaderboard(); break;
+        case 'config': loadConfig(); break;
+        case 'settings':
+            loadApiKeys();
+            loadIntegrations();
+            loadUserAgentSettings();
+            loadPassthroughSettings();
+            loadBudget();
+            loadLatency();
+            loadTemplates();
+            loadHealthProbe();
             loadCircuitBreaker();
             loadContentFilterBypass();
             break;
- }
- if (typeof updateNavMoreState === 'function') updateNavMoreState();
- // Close hamburger menu after a tab is picked
- const m = document.getElementById('navMoreMenu');
- if (m) m.style.display = 'none';
- // Close mobile sidebar after navigation
- closeSidebar();
+    }
 }
 
-// ─── WebSocket live feed ───
+// --- WebSocket Live Routing Feed ---
 function connectWS() {
+    if (ws) {
+        try {
+            _wsIntentionalClose = true;
+            ws.close();
+        } catch (_) {}
+        ws = null;
+    }
+    _wsIntentionalClose = false;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${proto}//${location.host}/ws`);
     ws.onopen = () => {
-        document.getElementById('statusDot').className = 'status-dot online';
-        document.getElementById('statusText').textContent = 'SYSTEM ACTIVE';
+        const dot = document.getElementById('statusDot');
+        const txt = document.getElementById('statusText');
+        if (dot) dot.className = 'status-dot online';
+        if (txt) txt.textContent = 'ONLINE';
     };
-    ws.onmessage = (e) => { try { handleWSMessage(JSON.parse(e.data)); } catch (err) { console.warn('Bad WS payload:', err, e.data); } };
+    ws.onmessage = (e) => {
+        try { handleWSMessage(JSON.parse(e.data)); } catch (err) { console.warn('Bad WS payload:', err); }
+    };
     ws.onclose = () => {
-        document.getElementById('statusDot').className = 'status-dot error';
-        document.getElementById('statusText').textContent = 'DISCONNECTED';
-        setTimeout(connectWS, 3000);
+        if (_wsIntentionalClose) return;
+        const dot = document.getElementById('statusDot');
+        const txt = document.getElementById('statusText');
+        if (dot) dot.className = 'status-dot error';
+        if (txt) txt.textContent = 'RECONNECTING';
+        setTimeout(() => {
+            if (!_wsIntentionalClose && getDashboardToken()) connectWS();
+        }, 3000);
     };
-    ws.onerror = () => ws.close();
+    ws.onerror = () => { try { ws.close(); } catch (_) {} };
 }
 
-// Buffer of recent live events so feed survives page switches
 const _liveBuffer = [];
 const _LIVE_BUFFER_MAX = 100;
 
@@ -970,47 +1137,65 @@ function handleWSMessage(msg) {
 
     switch (type) {
         case 'status':
-            if (data.phase === 'attempt') { text = `→ trying ${data.model} via ${data.provider} (#${data.attempt})`; }
-            else if (data.phase === 'failed') { text = `✗ ${data.provider} ${data.status}: ${data.error}`; cls = 'fail'; }
-            else if (data.phase === 'retry_strip') { text = `↻ retrying, stripped: ${(data.stripped || []).join(', ')}`; cls = 'retry'; }
-            else if (data.phase === 'skip') { text = `⊘ ${data.provider} quarantined`; cls = 'fail'; }
-            else return;
+            if (data.phase === 'attempt') {
+                text = `-> routing ${data.model} via ${data.provider} (#${data.attempt})`;
+            } else if (data.phase === 'failed') {
+                text = `[ERR] ${data.provider} ${data.status}: ${data.error}`;
+                cls = 'fail';
+                _liveStreak = 0;
+            } else if (data.phase === 'retry_strip') {
+                text = `[RETRY] stripped: ${(data.stripped || []).join(', ')}`;
+                cls = 'retry';
+            } else if (data.phase === 'skip') {
+                text = `[SKIP] ${data.provider} quarantined`;
+                cls = 'fail';
+            } else {
+                return;
+            }
             break;
         case 'done':
-            text = `✓ ${data.model} via ${data.provider} — ${data.latency_ms}ms`;
+            _liveStreak += 1;
+            text = `[OK] ${data.model} via ${data.provider} (${data.latency_ms}ms)`;
             if (typeof data.cost === 'number') text += ` $${data.cost.toFixed(4)}`;
             if (typeof data.completion_tokens === 'number' && data.completion_tokens > 0) {
-                text += ` (${data.completion_tokens} tok)`;
+                text += ` [${data.completion_tokens} tok]`;
             }
             if (data.retried) text += ' [RETRIED]';
             cls = 'success';
-            // Refresh status numbers — wrapped in try so a failure won't kill WS
             try { loadStatus(); } catch (_) {}
-            try { if (typeof loadUsage === 'function') loadUsage(); } catch (_) {}
+            try { loadUsage(); } catch (_) {}
             break;
-        case 'error': text = `✗ FAILED: ${data.message || data.detail || 'unknown'}`; cls = 'fail'; break;
-        default: return;
+        case 'error':
+            _liveStreak = 0;
+            text = `[FAIL] ${data.message || data.detail || 'unknown'}`;
+            cls = 'fail';
+            break;
+        default:
+            return;
     }
+
+    const streakEl = document.getElementById('hudStreak');
+    if (streakEl) streakEl.textContent = String(_liveStreak);
 
     const now = new Date().toLocaleTimeString('en-US', { hour12: false });
     const lineText = `${now} ${text}`;
-    // Always buffer
     _liveBuffer.push({ text: lineText, cls });
     if (_liveBuffer.length > _LIVE_BUFFER_MAX) _liveBuffer.shift();
 
-    // Render only if liveStream is currently mounted
     const stream = document.getElementById('liveStream');
     if (!stream) return;
+    if (stream.children.length === 1 && stream.firstChild.classList?.contains('muted')) {
+        stream.innerHTML = '';
+    }
     const line = document.createElement('div');
     line.className = `log-line ${cls} log-line-enter`;
     line.textContent = lineText;
-    if (stream.children.length > _LIVE_BUFFER_MAX) stream.removeChild(stream.firstChild);
+    if (stream.children.length >= _LIVE_BUFFER_MAX) stream.removeChild(stream.firstChild);
     stream.appendChild(line);
-    setTimeout(() => line.classList.remove('log-line-enter'), 320);
+    setTimeout(() => line.classList.remove('log-line-enter'), 260);
     stream.scrollTop = stream.scrollHeight;
 }
 
-// Re-render buffered events when STATUS page is re-entered
 function rehydrateLiveFeed() {
     const stream = document.getElementById('liveStream');
     if (!stream) return;
@@ -1018,7 +1203,7 @@ function rehydrateLiveFeed() {
     if (!_liveBuffer.length) {
         const empty = document.createElement('div');
         empty.className = 'log-line muted';
-        empty.textContent = '$ awaiting data...';
+        empty.textContent = '$ awaiting routed traffic...';
         stream.appendChild(empty);
         return;
     }
@@ -1031,28 +1216,32 @@ function rehydrateLiveFeed() {
     stream.scrollTop = stream.scrollHeight;
 }
 
-// ─── Auth: Login flow ───
+// --- Auth: Login Flow ---
 const TOKEN_KEY = 'fllmingo-dashboard-token';
 
 function getDashboardToken() {
-    return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || '';
+    try {
+        return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY) || '';
+    } catch (_) {
+        return '';
+    }
 }
 
 function setDashboardToken(token, remember) {
     clearDashboardToken();
-    if (remember) {
-        localStorage.setItem(TOKEN_KEY, token);
-    } else {
-        sessionStorage.setItem(TOKEN_KEY, token);
-    }
+    try {
+        if (remember) localStorage.setItem(TOKEN_KEY, token);
+        else sessionStorage.setItem(TOKEN_KEY, token);
+    } catch (_) {}
 }
 
 function clearDashboardToken() {
-    localStorage.removeItem(TOKEN_KEY);
-    sessionStorage.removeItem(TOKEN_KEY);
-    // Migrate old key if present
-    localStorage.removeItem('llm-router-dashboard-token');
-    sessionStorage.removeItem('llm-router-dashboard-token');
+    try {
+        localStorage.removeItem(TOKEN_KEY);
+        sessionStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem('llm-router-dashboard-token');
+        sessionStorage.removeItem('llm-router-dashboard-token');
+    } catch (_) {}
 }
 
 function logout() {
@@ -1064,10 +1253,12 @@ function showLogin(message) {
     document.getElementById('loginOverlay').style.display = 'flex';
     document.getElementById('app').style.display = 'none';
     const err = document.getElementById('loginError');
-    err.textContent = message || '';
+    if (err) err.textContent = message || '';
     const input = document.getElementById('loginToken');
-    input.value = '';
-    input.focus();
+    if (input) {
+        input.value = '';
+        input.focus();
+    }
 }
 
 function hideLogin() {
@@ -1083,7 +1274,6 @@ async function handleLogin() {
         err.textContent = '> token required';
         return;
     }
-    // Test token against health endpoint (no auth required, but test against a protected one)
     try {
         const res = await fetch('/api/status', {
             headers: { 'X-Dashboard-Token': token },
@@ -1097,10 +1287,8 @@ async function handleLogin() {
             err.textContent = '> server error: ' + res.status;
             return;
         }
-        // Success
         const remember = document.getElementById('loginRemember')?.checked || false;
         setDashboardToken(token, remember);
-        // Check if first-time (default token) before entering
         try {
             const sr = await fetch('/api/auth/status');
             const sd = await sr.json();
@@ -1118,28 +1306,35 @@ async function handleLogin() {
     }
 }
 
-// Enter key submits login
 document.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && document.getElementById('loginOverlay').style.display !== 'none') {
+    const overlay = document.getElementById('loginOverlay');
+    if (e.key === 'Enter' && overlay && overlay.style.display !== 'none') {
         handleLogin();
     }
 });
 
-// ─── API helper ───
+// --- API Helper ---
 async function api(path, opts = {}) {
     const headers = { 'Content-Type': 'application/json', ...opts.headers };
     const dashToken = getDashboardToken();
     if (dashToken) headers['X-Dashboard-Token'] = dashToken;
     const res = await fetch(path, { headers, ...opts });
     if (res.status === 401) {
-        showLogin('session expired — re-authenticate');
+        showLogin('Session expired - please authenticate again');
         throw new Error('Authentication required');
     }
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+    if (!res.ok) {
+        let detail = `${res.status} ${res.statusText}`;
+        try {
+            const errJson = await res.json();
+            if (errJson && errJson.detail) detail = String(errJson.detail);
+        } catch (_) {}
+        throw new Error(detail);
+    }
     return res.json();
 }
 
-// ─── UI motion helpers ───
+// --- UI Motion Helper ---
 function setStatText(id, value) {
     const el = document.getElementById(id);
     if (!el) return;
@@ -1152,48 +1347,85 @@ function setStatText(id, value) {
     }
 }
 
-// ─── Status page ───
+// --- Status Page + Tactical Shield HUD ---
 async function loadStatus() {
     try {
         const data = await api('/api/status');
-        setStatText('statRequests', data.stats.total.toLocaleString());
-        setStatText('statCost', `$${data.stats.total_cost.toFixed(2)}`);
+        const totalReq = Number(data.stats?.total || 0);
+        const errRate = Number(data.stats?.error_rate || 0);
+        _routerTodayRequests = totalReq;
+
+        setStatText('statRequests', totalReq.toLocaleString());
+        setStatText('statCost', `$${Number(data.stats?.total_cost || 0).toFixed(2)}`);
 
         const errEl = document.getElementById('statErrors');
-        setStatText('statErrors', `${data.stats.error_rate}%`);
-        errEl.className = `stat-value ${data.stats.error_rate > 5 ? 'red' : data.stats.error_rate > 2 ? 'amber' : ''}`;
+        setStatText('statErrors', `${errRate}%`);
+        if (errEl) {
+            errEl.className = `stat-value ${errRate > 5 ? 'red' : errRate > 2 ? 'amber' : ''}`;
+        }
 
-        const tokens = data.stats.prompt_tokens + data.stats.completion_tokens;
+        const tokens = Number(data.stats?.prompt_tokens || 0) + Number(data.stats?.completion_tokens || 0);
         setStatText('statTokens', formatTokens(tokens));
 
-        // Arcade hearts: error rate = damage taken
-        const hearts = document.getElementById('heroHearts');
-        if (hearts) {
-            const rate = data.stats.error_rate || 0;
-            const full = rate > 15 ? 0 : rate > 5 ? 1 : rate > 2 ? 2 : 3;
-            hearts.innerHTML = Array.from({ length: 3 }, (_, i) =>
-                `<span class="${i < full ? '' : 'empty'}">♥</span>`).join('');
+        // 5-Segment Shield Integrity HUD (blends request success + active provider health)
+        const providers = Array.isArray(data.providers) ? data.providers : [];
+        const healthyCount = providers.filter(p => p.status === 'healthy').length;
+        const degradedCount = providers.length - healthyCount;
+        const reqIntegrity = Math.max(0, Math.min(100, 100 - errRate));
+        const provPenalty = providers.length > 0 ? (degradedCount / providers.length) * 18 : 0;
+        const shieldPct = Math.max(0, Math.min(100, reqIntegrity - provPenalty));
+
+        const shieldScoreEl = document.getElementById('shieldScore');
+        if (shieldScoreEl) {
+            shieldScoreEl.textContent = `${shieldPct.toFixed(1)}%`;
+            shieldScoreEl.style.color = shieldPct < 75 ? 'var(--red)' : degradedCount > 0 ? 'var(--amber)' : 'var(--green)';
         }
-        // Health table
+
+        const pipsWrap = document.getElementById('heroHearts');
+        if (pipsWrap) {
+            const filled = Math.max(1, Math.round((shieldPct / 100) * 5));
+            const pipTone = shieldPct < 75 ? 'crit' : (degradedCount > 0 || shieldPct < 95) ? 'warn' : '';
+            pipsWrap.innerHTML = Array.from({ length: 5 }, (_, i) =>
+                `<span class="pip ${i < filled ? pipTone : 'empty'}"></span>`
+            ).join('');
+        }
+
+        const healthyEl = document.getElementById('hudHealthyCount');
+        if (healthyEl) healthyEl.textContent = `${healthyCount}/${providers.length}`;
+        const summaryTag = document.getElementById('healthSummaryTag');
+        if (summaryTag) summaryTag.textContent = `${healthyCount} of ${providers.length} healthy`;
+
+        renderRouterXpWidgets();
+
         const tbody = document.getElementById('healthBody');
-        if (!data.providers.length) {
-            tbody.innerHTML = '<tr><td colspan="5" class="muted">No provider data yet</td></tr>';
+        if (!providers.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="muted">No provider telemetry yet</td></tr>';
         } else {
-            tbody.innerHTML = data.providers.map(p => {
+            tbody.innerHTML = providers.map(p => {
                 const bc = p.status === 'healthy' ? 'badge-online' : p.status === 'quarantined' ? 'badge-offline' : 'badge-degraded';
+                const reqs = Number(p.total_requests || 0);
+                const fails = Number(p.total_failures || 0);
+                const hp = reqs > 0 ? Math.max(0, Math.round(((reqs - fails) / reqs) * 100)) : 100;
+                const hpTone = hp < 60 ? 'crit' : hp < 88 ? 'warn' : '';
                 return `<tr>
-                    <td>${escapeHtml(p.provider)}</td>
+                    <td><code>${escapeHtml(p.provider)}</code></td>
                     <td><span class="badge ${bc}">${escapeHtml(p.status).toUpperCase()}</span></td>
-                    <td>${p.total_requests || 0}</td>
-                    <td>${p.total_failures || 0}</td>
-                    <td class="muted">${p.last_failure ? new Date(p.last_failure).toLocaleTimeString() : '—'}</td>
+                    <td class="num">${formatNumber(reqs)}</td>
+                    <td class="num ${fails > 0 ? 'text-amber' : ''}">${formatNumber(fails)}</td>
+                    <td class="num">
+                        <span class="mini-hp-wrap">
+                            <span class="mini-hp-track"><span class="mini-hp-fill ${hpTone}" style="width:${hp}%"></span></span>
+                            <span class="mini-hp-pct">${hp}%</span>
+                        </span>
+                    </td>
+                    <td class="num muted">${p.last_failure ? new Date(p.last_failure).toLocaleTimeString('en-US', { hour12: false }) : '-'}</td>
                 </tr>`;
             }).join('');
         }
     } catch (e) { console.error('Status load failed:', e); }
 }
 
-// ─── Providers page ───
+// --- Providers Page (Clean truncated endpoint, 6-stat grid, padded HP bar, delegated buttons) ---
 let _editingProvider = null;
 
 async function loadProviders() {
@@ -1201,8 +1433,8 @@ async function loadProviders() {
         const providers = await api('/api/providers');
         const container = document.getElementById('providersList');
 
-        if (providers.length === 0) {
-            container.innerHTML = '<div class="muted" style="padding:16px">No providers configured. Click [+ ADD PROVIDER] to get started.</div>';
+        if (!providers.length) {
+            container.innerHTML = '<div class="panel panel-pad muted">No providers configured. Click + Add Provider to connect an upstream gateway.</div>';
             return;
         }
 
@@ -1210,36 +1442,41 @@ async function loadProviders() {
             const statusBadge = p.status === 'healthy' ? 'badge-online'
                 : p.status === 'quarantined' ? 'badge-offline' : 'badge-degraded';
             const statusLabel = (p.status || 'unknown').toUpperCase();
-            const unquarantineBtn = (p.status === 'quarantined' || p.status === 'degraded' || p.total_failures > 0)
-                ? `<button class="term-btn-sm btn-success" onclick="unquarantineProvider('${escapeAttr(p.name)}')">[UNQUARANTINE / RESET]</button>`
+            const resetBtn = (p.status === 'quarantined' || p.status === 'degraded' || p.total_failures > 0)
+                ? `<button class="term-btn-sm btn-success" type="button" data-action="reset-provider" data-name="${escapeHtml(p.name)}">Reset</button>`
                 : '';
-            const total = p.total_requests || 0;
-            const hp = total > 0 ? Math.max(0, Math.round(((total - (p.total_failures || 0)) / total) * 100)) : 100;
-            const hpClass = hp < 50 ? 'crit' : hp < 80 ? 'warn' : '';
+            const total = Number(p.total_requests || 0);
+            const fails = Number(p.total_failures || 0);
+            const hp = total > 0 ? Math.max(0, Math.round(((total - fails) / total) * 100)) : 100;
+            const hpClass = hp < 50 ? 'crit' : hp < 85 ? 'warn' : '';
+
             return `<div class="provider-card">
                 <div class="provider-card-header">
-                    <span class="provider-card-name">${escapeHtml(p.name)}</span>
-                    <div class="provider-card-actions">
+                    <div class="provider-title-group">
+                        <span class="provider-card-name" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
                         <span class="badge ${statusBadge}">${statusLabel}</span>
-                        ${unquarantineBtn}
-                        <button class="term-btn-sm" onclick="editProvider('${escapeAttr(p.name)}')">[EDIT]</button>
-                        <button class="term-btn-sm btn-danger" onclick="deleteProvider('${escapeAttr(p.name)}')">[DELETE]</button>
+                    </div>
+                    <div class="provider-card-actions">
+                        ${resetBtn}
+                        <button class="term-btn-sm" type="button" data-action="edit-provider" data-name="${escapeHtml(p.name)}">Edit</button>
+                        <button class="term-btn-sm btn-danger" type="button" data-action="delete-provider" data-name="${escapeHtml(p.name)}">Delete</button>
                     </div>
                 </div>
+                <div class="provider-endpoint-box" title="${escapeHtml(p.endpoint)}">${escapeHtml(p.endpoint)}</div>
                 <div class="provider-card-details">
-                    <div><span class="provider-detail-label">ENDPOINT </span><span class="provider-detail-value">${escapeHtml(p.endpoint)}</span></div>
-                    <div><span class="provider-detail-label">KEY </span><span class="provider-detail-value">${escapeHtml(p.key_masked || '—')}</span></div>
-                    <div><span class="provider-detail-label">TYPE </span><span class="provider-detail-value">${escapeHtml(p.type)}</span></div>
-                    <div><span class="provider-detail-label">TIMEOUT </span><span class="provider-detail-value">${p.timeout}s</span></div>
-                    <div><span class="provider-detail-label">RETRIES </span><span class="provider-detail-value">${p.max_retries}</span></div>
-                    <div><span class="provider-detail-label">MODELS </span><span class="provider-detail-value">${p.model_count}</span></div>
-                    <div><span class="provider-detail-label">OVERRIDES </span><span class="provider-detail-value">${p.overrides || 0}</span></div>
-                    <div><span class="provider-detail-label">REQUESTS </span><span class="provider-detail-value">${p.total_requests}</span></div>
-                    <div><span class="provider-detail-label">FAILURES </span><span class="provider-detail-value">${p.total_failures}</span></div>
+                    <div class="prov-stat"><span class="provider-detail-label">Protocol</span><span class="provider-detail-value">${escapeHtml(p.type)}</span></div>
+                    <div class="prov-stat"><span class="provider-detail-label">Secret</span><span class="provider-detail-value">${escapeHtml(p.key_masked || '-')}</span></div>
+                    <div class="prov-stat"><span class="provider-detail-label">Models</span><span class="provider-detail-value">${formatNumber(p.model_count || 0)}</span></div>
+                    <div class="prov-stat"><span class="provider-detail-label">Timeout</span><span class="provider-detail-value">${p.timeout}s / ${p.max_retries}r</span></div>
+                    <div class="prov-stat"><span class="provider-detail-label">Requests</span><span class="provider-detail-value">${formatNumber(total)}</span></div>
+                    <div class="prov-stat"><span class="provider-detail-label">Failures</span><span class="provider-detail-value ${fails > 0 ? 'text-amber' : ''}">${formatNumber(fails)}</span></div>
                 </div>
                 <div class="provider-hp">
+                    <div class="provider-hp-top">
+                        <span class="provider-hp-label">HP ${hp}/100</span>
+                        <span class="provider-hp-meta">${total > 0 ? ((total - fails) / total * 100).toFixed(1) + '% success' : 'No traffic yet'}</span>
+                    </div>
                     <div class="provider-hp-bar"><div class="provider-hp-fill ${hpClass}" style="width:${hp}%"></div></div>
-                    <div class="provider-hp-label">HP ${hp}/100</div>
                 </div>
             </div>`;
         }).join('');
@@ -1248,7 +1485,7 @@ async function loadProviders() {
 
 function showAddProvider() {
     _editingProvider = null;
-    document.getElementById('providerModalTitle').textContent = 'ADD PROVIDER';
+    document.getElementById('providerModalTitle').textContent = 'Add Provider';
     document.getElementById('provName').value = '';
     document.getElementById('provName').disabled = false;
     document.getElementById('provEndpoint').value = '';
@@ -1257,29 +1494,33 @@ function showAddProvider() {
     document.getElementById('provType').value = 'openai';
     document.getElementById('provTimeout').value = '60';
     document.getElementById('provRetries').value = '2';
-    document.getElementById('providerModal').style.display = '';
+    openModal('providerModal');
 }
 
 async function editProvider(name) {
-    _editingProvider = name;
-    const providers = await api('/api/providers');
-    const p = providers.find(x => x.name === name);
-    if (!p) return;
+    try {
+        _editingProvider = name;
+        const providers = await api('/api/providers');
+        const p = providers.find(x => x.name === name);
+        if (!p) return;
 
-    document.getElementById('providerModalTitle').textContent = `EDIT: ${name}`;
-    document.getElementById('provName').value = name;
-    document.getElementById('provName').disabled = false;
-    document.getElementById('provEndpoint').value = p.endpoint;
-    document.getElementById('provKey').value = '';
-    document.getElementById('provKey').placeholder = p.key_masked || 'enter new key to update...';
-    document.getElementById('provType').value = p.type;
-    document.getElementById('provTimeout').value = p.timeout;
-    document.getElementById('provRetries').value = p.max_retries;
-    document.getElementById('providerModal').style.display = '';
+        document.getElementById('providerModalTitle').textContent = `Edit Provider: ${name}`;
+        document.getElementById('provName').value = name;
+        document.getElementById('provName').disabled = false;
+        document.getElementById('provEndpoint').value = p.endpoint;
+        document.getElementById('provKey').value = '';
+        document.getElementById('provKey').placeholder = p.key_masked || 'Enter new key to rotate...';
+        document.getElementById('provType').value = p.type;
+        document.getElementById('provTimeout').value = p.timeout;
+        document.getElementById('provRetries').value = p.max_retries;
+        openModal('providerModal');
+    } catch (e) {
+        uiToast('Failed to load provider: ' + e.message, 'error');
+    }
 }
 
 function closeProviderModal() {
-    document.getElementById('providerModal').style.display = 'none';
+    closeModal('providerModal');
     _editingProvider = null;
 }
 
@@ -1288,44 +1529,58 @@ async function saveProvider() {
     const endpoint = document.getElementById('provEndpoint').value.trim();
     const key = document.getElementById('provKey').value.trim();
     const type = document.getElementById('provType').value;
-    const timeout = parseInt(document.getElementById('provTimeout').value) || 60;
-    const retries = parseInt(document.getElementById('provRetries').value) || 2;
+    const timeout = parseInt(document.getElementById('provTimeout').value, 10) || 60;
+    const retries = parseInt(document.getElementById('provRetries').value, 10);
 
-    if (!name) return alert('Provider name is required');
-    if (!endpoint) return alert('Endpoint URL is required');
+    if (!name) { uiToast('Provider name is required', 'warn'); return; }
+    if (!endpoint) { uiToast('Endpoint URL is required', 'warn'); return; }
 
-    const body = { name, endpoint, type, timeout, max_retries: retries };
+    const body = {
+        name,
+        endpoint,
+        type,
+        timeout,
+        max_retries: Number.isFinite(retries) ? retries : 2,
+    };
     if (key) body.key = key;
 
     try {
         if (_editingProvider) {
-            await api(`/api/providers/${_editingProvider}`, {
+            await api(`/api/providers/${encodeURIComponent(_editingProvider)}`, {
                 method: 'PUT',
                 body: JSON.stringify(body),
             });
         } else {
-            await api(`/api/providers/${name}`, {
+            await api(`/api/providers/${encodeURIComponent(name)}`, {
                 method: 'POST',
                 body: JSON.stringify(body),
             });
         }
         closeProviderModal();
+        uiToast(`Saved provider "${name}"`);
         loadProviders();
     } catch (e) {
-        alert(`Error: ${e.message}`);
+        uiToast(`Error: ${e.message}`, 'error');
     }
 }
 
 async function deleteProvider(name) {
-    if (!confirm(`Delete provider "${name}"?\nThis will also remove it from any tiers.`)) return;
+    const ok = await uiConfirm(
+        `Delete provider "${name}"? It will also be removed from any fallback tiers.`,
+        'Delete Provider',
+        true
+    );
+    if (!ok) return;
     try {
-        const result = await api(`/api/providers/${name}`, { method: 'DELETE' });
+        const result = await api(`/api/providers/${encodeURIComponent(name)}`, { method: 'DELETE' });
         if (result.tier_refs_removed?.length) {
-            alert(`Removed from tiers: ${result.tier_refs_removed.join(', ')}`);
+            uiToast(`Deleted "${name}" (removed from: ${result.tier_refs_removed.join(', ')})`);
+        } else {
+            uiToast(`Deleted provider "${name}"`);
         }
         loadProviders();
     } catch (e) {
-        alert(`Error: ${e.message}`);
+        uiToast(`Error: ${e.message}`, 'error');
     }
 }
 
@@ -1333,62 +1588,56 @@ async function unquarantineProvider(name) {
     try {
         const res = await api('/api/quarantine/reset', {
             method: 'POST',
-            body: JSON.stringify({ provider: name })
+            body: JSON.stringify({ provider: name }),
         });
-        alert(res.message || `Reset quarantine for ${name}`);
+        uiToast(res.message || `Reset quarantine for ${name}`);
         loadProviders();
-        if (typeof loadStatus === 'function') loadStatus();
+        loadStatus();
     } catch (e) {
-        alert(`Failed to unquarantine: ${e.message}`);
+        uiToast(`Failed to reset quarantine: ${e.message}`, 'error');
     }
 }
 
-// ═══════════════════════════════════════════════════════════════
-//  TIERS — full CRUD
-// ═══════════════════════════════════════════════════════════════
-
+// --- Tiers CRUD + Pointer Drag-and-Drop ---
 async function loadTiers() {
     try {
         const tiers = await api('/api/tiers');
         const cfg = await api('/api/config');
         const aliases = cfg.routing?.aliases || {};
         const container = document.getElementById('tiersContainer');
-
-        // Clear previous render to prevent stacking
         container.innerHTML = '';
 
-        // Reverse lookup
         const tierAliases = {};
-        for (const [a, t] of Object.entries(aliases)) { (tierAliases[t] ??= []).push(a); }
+        for (const [a, t] of Object.entries(aliases)) {
+            (tierAliases[t] ??= []).push(a);
+        }
 
         for (const [name, tier] of Object.entries(tiers)) {
-          const models = (tier.models || []).map((m, i) => `
-            <div class="tier-model" data-index="${i}" data-tier="${name}">
-              <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
-              <span class="priority">#${i + 1}</span>
-              <span class="model-name">${escapeHtml(m.model)}</span>
-              <span class="tier-model-right">
-                <span class="provider">via ${escapeHtml(m.provider)}</span>
-                <button class="remove-btn" data-tier="${name}" data-index="${i}" title="Remove">✕</button>
-              </span>
-            </div>`).join('');
+            const models = (tier.models || []).map((m, i) => `
+                <div class="tier-model" data-index="${i}" data-tier="${escapeHtml(name)}">
+                    <span class="drag-handle" title="Drag to reorder">::</span>
+                    <span class="priority">#${i + 1}</span>
+                    <span class="model-name">${escapeHtml(m.model)}</span>
+                    <span class="tier-model-right">
+                        <span class="provider">via ${escapeHtml(m.provider)}</span>
+                        <button class="remove-btn" type="button" data-tier="${escapeHtml(name)}" data-index="${i}" title="Remove">x</button>
+                    </span>
+                </div>`).join('');
 
-          const aliasStr = tierAliases[name] ? ` <span class="muted">(${tierAliases[name].join(', ')})</span>` : '';
-
-          const card = document.createElement('div');
-          card.className = 'tier-card';
-          card.dataset.tierName = name;
-          card.innerHTML = `
-            <div class="tier-header">
-              <span class="tier-name-editable" data-tier="${name}" title="Click to rename">${escapeHtml(name).toUpperCase()}</span>${aliasStr}
-              <span>
-                <button class="term-btn-sm" data-add="${name}">[+ MODEL]</button>
-                <button class="term-btn-sm text-red" data-delete="${name}">[DELETE]</button>
-              </span>
-            </div>
-            ${models || '<div class="tier-model muted" style="padding:12px">No models — add one!</div>'}`;
-
-          container.appendChild(card);
+            const aliasStr = tierAliases[name] ? ` <span class="muted">(${escapeHtml(tierAliases[name].join(', '))})</span>` : '';
+            const card = document.createElement('div');
+            card.className = 'tier-card';
+            card.dataset.tierName = name;
+            card.innerHTML = `
+                <div class="tier-header">
+                    <div><span class="tier-name-editable" data-tier="${escapeHtml(name)}" title="Click to rename">${escapeHtml(name).toUpperCase()}</span>${aliasStr}</div>
+                    <div class="tier-header-actions">
+                        <button class="term-btn-sm" type="button" data-add="${escapeHtml(name)}">+ Model</button>
+                        <button class="term-btn-sm btn-danger" type="button" data-delete="${escapeHtml(name)}">Delete</button>
+                    </div>
+                </div>
+                ${models || '<div class="tier-model muted">No models assigned yet - click + Model</div>'}`;
+            container.appendChild(card);
         }
 
         initTierDelegation();
@@ -1396,182 +1645,168 @@ async function loadTiers() {
 }
 
 function initTierDelegation() {
- const c = document.getElementById('tiersContainer');
- if (!c) return;
- // Remove old listeners
- if (c._clickHandler) c.removeEventListener('click', c._clickHandler);
- if (c._pointerHandler) c.removeEventListener('pointerdown', c._pointerHandler);
- // Click handler for buttons (add/delete/remove)
- const clickHandler = async (e) => {
-  const addBtn = e.target.closest('button[data-add]');
-  if (addBtn) { _addModelTargetTier = addBtn.dataset.add; showAddModelModal(_addModelTargetTier); return; }
-  const deleteBtn = e.target.closest('button[data-delete]');
-  if (deleteBtn) { deleteTier(deleteBtn.dataset.delete); return; }
-  const removeBtn = e.target.closest('button.remove-btn');
-  if (removeBtn) { await removeModelFromTier(removeBtn.dataset.tier, parseInt(removeBtn.dataset.index, 10)); return; }
-  // Tier rename: click on tier name span -> inline edit
-  const nameSpan = e.target.closest('.tier-name-editable');
-  if (nameSpan) { startTierRename(nameSpan); return; }
- };
- c._clickHandler = clickHandler;
- c.addEventListener('click', clickHandler);
- // Pointer drag handler (handles both mouse + touch via Pointer Events API)
- c._pointerHandler = startTierDrag;
- c.addEventListener('pointerdown', startTierDrag);
+    const c = document.getElementById('tiersContainer');
+    if (!c) return;
+    if (c._clickHandler) c.removeEventListener('click', c._clickHandler);
+    if (c._pointerHandler) c.removeEventListener('pointerdown', c._pointerHandler);
+
+    const clickHandler = async (e) => {
+        const addBtn = e.target.closest('button[data-add]');
+        if (addBtn) { _addModelTargetTier = addBtn.dataset.add; showAddModelModal(_addModelTargetTier); return; }
+        const deleteBtn = e.target.closest('button[data-delete]');
+        if (deleteBtn) { await deleteTier(deleteBtn.dataset.delete); return; }
+        const removeBtn = e.target.closest('button.remove-btn');
+        if (removeBtn) { await removeModelFromTier(removeBtn.dataset.tier, parseInt(removeBtn.dataset.index, 10)); return; }
+        const nameSpan = e.target.closest('.tier-name-editable');
+        if (nameSpan) { startTierRename(nameSpan); }
+    };
+    c._clickHandler = clickHandler;
+    c.addEventListener('click', clickHandler);
+    c._pointerHandler = startTierDrag;
+    c.addEventListener('pointerdown', startTierDrag);
 }
 
-// ─── Drag-and-drop reorder via handle ───
 let _tierDrag = null;
 
 function startTierDrag(e) {
- const handle = e.target.closest('.drag-handle');
- if (!handle) return;
- const row = handle.closest('.tier-model');
- if (!row) return;
- e.preventDefault();
+    const handle = e.target.closest('.drag-handle');
+    if (!handle) return;
+    const row = handle.closest('.tier-model');
+    if (!row) return;
+    e.preventDefault();
 
- const tier = row.dataset.tier;
- const index = parseInt(row.dataset.index, 10);
- const rect = row.getBoundingClientRect();
- const offsetY = e.clientY - rect.top;
+    const tier = row.dataset.tier;
+    const index = parseInt(row.dataset.index, 10);
+    const rect = row.getBoundingClientRect();
+    const offsetY = e.clientY - rect.top;
 
- // Create floating clone
- const clone = row.cloneNode(true);
- clone.classList.add('drag-clone');
- clone.style.width = rect.width + 'px';
- clone.style.left = rect.left + 'px';
- clone.style.top = rect.top + 'px';
- document.body.appendChild(clone);
+    const clone = row.cloneNode(true);
+    clone.classList.add('drag-clone');
+    clone.style.width = rect.width + 'px';
+    clone.style.left = rect.left + 'px';
+    clone.style.top = rect.top + 'px';
+    document.body.appendChild(clone);
 
- row.classList.add('dragging');
+    row.classList.add('dragging');
+    _tierDrag = {
+        sourceRow: row,
+        sourceTier: tier,
+        sourceIndex: index,
+        clone,
+        offsetY,
+        targetTier: tier,
+        targetIndex: index,
+        handle,
+    };
 
- _tierDrag = {
-  sourceRow: row,
-  sourceTier: tier,
-  sourceIndex: index,
-  clone,
-  offsetY,
-  targetTier: tier,
-  targetIndex: index,
-  indicator: null,
- };
-
- // Capture pointer so we keep getting events even outside the handle
- try { handle.setPointerCapture(e.pointerId); } catch (_) {}
- handle.addEventListener('pointermove', onTierDragMove);
- handle.addEventListener('pointerup', onTierDragEnd);
- handle.addEventListener('pointercancel', onTierDragEnd);
- _tierDrag.handle = handle;
+    try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+    handle.addEventListener('pointermove', onTierDragMove);
+    handle.addEventListener('pointerup', onTierDragEnd);
+    handle.addEventListener('pointercancel', onTierDragEnd);
 }
 
 function onTierDragMove(e) {
- if (!_tierDrag) return;
- e.preventDefault();
- _tierDrag.clone.style.top = (e.clientY - _tierDrag.offsetY) + 'px';
- _tierDrag.clone.style.left = _tierDrag.sourceRow.getBoundingClientRect().left + 'px';
+    if (!_tierDrag) return;
+    e.preventDefault();
+    _tierDrag.clone.style.top = (e.clientY - _tierDrag.offsetY) + 'px';
+    _tierDrag.clone.style.left = _tierDrag.sourceRow.getBoundingClientRect().left + 'px';
 
- // Find the row under the pointer (excluding the clone)
- _tierDrag.clone.style.pointerEvents = 'none';
- const el = document.elementFromPoint(e.clientX, e.clientY);
- _tierDrag.clone.style.pointerEvents = '';
- if (!el) return;
- const overRow = el.closest('.tier-model');
- const overCard = el.closest('.tier-card');
- if (!overCard) return;
+    _tierDrag.clone.style.pointerEvents = 'none';
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    _tierDrag.clone.style.pointerEvents = '';
+    if (!el) return;
+    const overCard = el.closest('.tier-card');
+    if (!overCard) return;
 
- // Clear previous indicator
- document.querySelectorAll('.drop-above, .drop-below').forEach(n => {
-  n.classList.remove('drop-above', 'drop-below');
- });
+    document.querySelectorAll('.drop-above, .drop-below').forEach(n => {
+        n.classList.remove('drop-above', 'drop-below');
+    });
 
- if (overCard && overCard.querySelector) {
-  // Find target position by comparing pointer Y to each row's midpoint
-  _tierDrag.targetTier = overCard.dataset.tierName;
-  const rows = Array.from(overCard.querySelectorAll('.tier-model'))
-   .filter(r => r !== _tierDrag.sourceRow);
-  if (rows.length === 0) {
-   _tierDrag.targetIndex = 0;
-  } else {
-   let inserted = false;
-   for (const r of rows) {
-    const rect = r.getBoundingClientRect();
-    if (e.clientY < rect.top + rect.height / 2) {
-     r.classList.add('drop-above');
-     _tierDrag.targetIndex = parseInt(r.dataset.index, 10);
-     inserted = true;
-     break;
+    _tierDrag.targetTier = overCard.dataset.tierName;
+    const rows = Array.from(overCard.querySelectorAll('.tier-model[data-index]'))
+        .filter(r => r !== _tierDrag.sourceRow);
+    if (rows.length === 0) {
+        _tierDrag.targetIndex = 0;
+    } else {
+        let inserted = false;
+        for (const r of rows) {
+            const rect = r.getBoundingClientRect();
+            if (e.clientY < rect.top + rect.height / 2) {
+                r.classList.add('drop-above');
+                _tierDrag.targetIndex = parseInt(r.dataset.index, 10);
+                inserted = true;
+                break;
+            }
+        }
+        if (!inserted) {
+            const last = rows[rows.length - 1];
+            last.classList.add('drop-below');
+            _tierDrag.targetIndex = parseInt(last.dataset.index, 10) + 1;
+        }
     }
-   }
-   if (!inserted) {
-    // Below all rows — append at end
-    const last = rows[rows.length - 1];
-    last.classList.add('drop-below');
-    _tierDrag.targetIndex = parseInt(last.dataset.index, 10) + 1;
-   }
-  }
- }
 }
 
-async function onTierDragEnd(e) {
- if (!_tierDrag) return;
- const drag = _tierDrag;
- _tierDrag = null;
+async function onTierDragEnd() {
+    if (!_tierDrag) return;
+    const drag = _tierDrag;
+    _tierDrag = null;
 
- // Cleanup visual state
- drag.sourceRow.classList.remove('dragging');
- drag.clone.remove();
- document.querySelectorAll('.drop-above, .drop-below').forEach(n => {
-  n.classList.remove('drop-above', 'drop-below');
- });
- if (drag.handle) {
-  drag.handle.removeEventListener('pointermove', onTierDragMove);
-  drag.handle.removeEventListener('pointerup', onTierDragEnd);
-  drag.handle.removeEventListener('pointercancel', onTierDragEnd);
- }
+    drag.sourceRow.classList.remove('dragging');
+    drag.clone.remove();
+    document.querySelectorAll('.drop-above, .drop-below').forEach(n => {
+        n.classList.remove('drop-above', 'drop-below');
+    });
+    if (drag.handle) {
+        drag.handle.removeEventListener('pointermove', onTierDragMove);
+        drag.handle.removeEventListener('pointerup', onTierDragEnd);
+        drag.handle.removeEventListener('pointercancel', onTierDragEnd);
+    }
 
- // Skip if no real change
- if (drag.sourceTier === drag.targetTier && drag.sourceIndex === drag.targetIndex) return;
+    if (drag.sourceTier === drag.targetTier && drag.sourceIndex === drag.targetIndex) return;
 
- // Commit via API
- try {
-  await api(`/api/tiers/${encodeURIComponent(drag.sourceTier)}/models/move`, {
-   method: 'POST',
-   body: JSON.stringify({
-    source_tier: drag.sourceTier,
-    source_index: drag.sourceIndex,
-    target_tier: drag.targetTier,
-    target_index: drag.targetIndex,
-   }),
-  });
-  loadTiers();
- } catch (e) {
-  alert('Move failed: ' + e.message);
-  loadTiers();
- }
+    try {
+        await api(`/api/tiers/${encodeURIComponent(drag.sourceTier)}/models/move`, {
+            method: 'POST',
+            body: JSON.stringify({
+                source_tier: drag.sourceTier,
+                source_index: drag.sourceIndex,
+                target_tier: drag.targetTier,
+                target_index: drag.targetIndex,
+            }),
+        });
+        loadTiers();
+    } catch (e) {
+        uiToast('Reorder failed: ' + e.message, 'error');
+        loadTiers();
+    }
 }
 
 async function deleteTier(name) {
-    if (!confirm(`Delete tier "${name}"?`)) return;
+    const ok = await uiConfirm(`Delete tier "${name}"?`, 'Delete Fallback Tier', true);
+    if (!ok) return;
     try {
-        await api(`/api/tiers/${name}`, { method: 'DELETE' });
+        await api(`/api/tiers/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        uiToast(`Deleted tier "${name}"`);
         loadTiers();
-    } catch (e) { alert(`Failed: ${e.message}`); }
+    } catch (e) {
+        uiToast(`Failed: ${e.message}`, 'error');
+    }
 }
 
-// ─── Tier rename (inline edit) ───
 function startTierRename(nameSpan) {
     const oldName = nameSpan.dataset.tier;
-    const currentText = nameSpan.textContent;
     const input = document.createElement('input');
     input.type = 'text';
     input.value = oldName;
     input.className = 'term-input tier-rename-input';
-    input.style.cssText = 'font-weight:bold;font-size:inherit;min-width:120px;padding:2px 6px;';
     nameSpan.replaceWith(input);
     input.focus();
     input.select();
 
+    let finished = false;
     const finish = async () => {
+        if (finished) return;
+        finished = true;
         const newName = input.value.trim().toLowerCase();
         input.replaceWith(nameSpan);
         if (!newName || newName === oldName) return;
@@ -1580,8 +1815,11 @@ function startTierRename(nameSpan) {
                 method: 'PUT',
                 body: JSON.stringify({ name: newName }),
             });
+            uiToast(`Renamed tier to "${newName}"`);
             loadTiers();
-        } catch (e) { alert(`Rename failed: ${e.message}`); }
+        } catch (e) {
+            uiToast(`Rename failed: ${e.message}`, 'error');
+        }
     };
 
     input.addEventListener('blur', finish);
@@ -1597,49 +1835,59 @@ async function removeModelFromTier(tierName, index) {
         const tier = tiers[tierName];
         if (!tier) return;
         tier.models.splice(index, 1);
-        await api(`/api/tiers/${tierName}`, {
+        await api(`/api/tiers/${encodeURIComponent(tierName)}`, {
             method: 'PUT',
             body: JSON.stringify({ models: tier.models }),
         });
         loadTiers();
-    } catch (e) { alert(`Failed: ${e.message}`); }
+    } catch (e) {
+        uiToast(`Failed: ${e.message}`, 'error');
+    }
 }
 
 function showAddTierModal() {
     document.getElementById('newTierName').value = '';
-    document.getElementById('addTierModal').style.display = 'flex';
+    openModal('addTierModal');
 }
 
 async function createTier() {
     const name = document.getElementById('newTierName').value.trim().toLowerCase();
-    if (!name) return alert('Enter a tier name');
+    if (!name) { uiToast('Enter a tier slug', 'warn'); return; }
     try {
-        await api(`/api/tiers/${name}`, {
+        await api(`/api/tiers/${encodeURIComponent(name)}`, {
             method: 'POST',
             body: JSON.stringify({ models: [], strategy: 'fallback' }),
         });
         closeModal('addTierModal');
+        uiToast(`Created tier "${name}"`);
         loadTiers();
-    } catch (e) { alert(`Failed: ${e.message}`); }
+    } catch (e) {
+        uiToast(`Failed: ${e.message}`, 'error');
+    }
 }
 
-// ─── Add model to tier modal ───
+// --- Add Model to Tier Modal (clears stale addModelCustom input!) ---
 async function showAddModelModal(tierName) {
     _addModelTargetTier = tierName;
     document.getElementById('addModelTierName').textContent = tierName.toUpperCase();
+    const customInput = document.getElementById('addModelCustom');
+    if (customInput) customInput.value = '';
 
-    // Load catalog if empty
     if (!catalogData.length) {
-        try { catalogData = await api('/api/catalog'); } catch {}
+        try { catalogData = await api('/api/catalog'); } catch (_) {}
     }
 
     const provSelect = document.getElementById('addModelProvider');
     const providers = await api('/api/providers').then(ps => ps.map(p => p.name));
     provSelect.innerHTML = '<option value="">-- select --</option>' +
-        providers.map(p => `<option value="${escapeAttr(p)}">${escapeHtml(p)}</option>`).join('');
+        providers.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
 
-    document.getElementById('addModelSelect').innerHTML = '<option value="">-- select provider first --</option>';
-    document.getElementById('addModelModal').style.display = 'flex';
+    const modelSelect = document.getElementById('addModelSelect');
+    modelSelect.innerHTML = '<option value="">-- select provider first --</option>';
+    modelSelect.onchange = () => {
+        if (modelSelect.value && customInput) customInput.value = '';
+    };
+    openModal('addModelModal');
 }
 
 function filterModelsByProvider() {
@@ -1651,37 +1899,35 @@ function filterModelsByProvider() {
     }
     const models = catalogData.filter(m => m.provider === prov);
     select.innerHTML = '<option value="">-- select --</option>' +
-        models.map(m => `<option value="${m.id}">${m.id}${m.in_tier ? ' ★' : ''}</option>`).join('');
+        models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}${m.in_tier ? ' *' : ''}</option>`).join('');
 }
 
 async function addModelToTier() {
     const provider = document.getElementById('addModelProvider').value;
-    const model = document.getElementById('addModelCustom')?.value.trim()
-        || document.getElementById('addModelSelect').value;
-    if (!provider || !model) return alert('Select provider and model');
+    const customVal = document.getElementById('addModelCustom')?.value.trim();
+    const model = customVal || document.getElementById('addModelSelect').value;
+    if (!provider || !model) { uiToast('Select both a provider and model', 'warn'); return; }
 
     try {
         const tiers = await api('/api/tiers');
         const tier = tiers[_addModelTargetTier];
-        if (!tier) return alert('Tier not found');
+        if (!tier) { uiToast('Target tier not found', 'error'); return; }
         tier.models.push({ provider, model });
-        await api(`/api/tiers/${_addModelTargetTier}`, {
+        await api(`/api/tiers/${encodeURIComponent(_addModelTargetTier)}`, {
             method: 'PUT',
             body: JSON.stringify({ models: tier.models }),
         });
         closeModal('addModelModal');
+        uiToast(`Added ${model} to ${_addModelTargetTier}`);
         loadTiers();
-    } catch (e) { alert(`Failed: ${e.message}`); }
+    } catch (e) {
+        uiToast(`Failed: ${e.message}`, 'error');
+    }
 }
 
-function closeModal(id) {
- document.getElementById(id).style.display = 'none';
-}
-
-
-// ─── Logs page
+// --- Logs Page (100% HTML-escaped, styled status badges, right-aligned numerics) ---
 async function loadLogs() {
- try {
+    try {
         const rows = await api('/api/requests?limit=100');
         const tbody = document.getElementById('logsBody');
         if (!rows.length) {
@@ -1689,23 +1935,26 @@ async function loadLogs() {
             return;
         }
         tbody.innerHTML = rows.map(r => {
-            const ts = r.timestamp ? new Date(r.timestamp).toLocaleTimeString('en-US', { hour12: false }) : '—';
-            const sc = r.status_code < 300 ? 'badge-200' : r.status_code < 500 ? 'badge-400' : 'badge-500';
-            return `<tr class="clickable" onclick="inspectRequest(${r.id})">
-                <td class="muted">${r.id}</td>
-                <td>${ts}</td>
-                <td class="text-cyan">${r.resolved_model || r.incoming_model || '—'}</td>
-                <td>${r.resolved_provider || '—'}</td>
-                <td class="${sc}">${r.status_code || '—'}</td>
-                <td>${r.latency_ms ? r.latency_ms + 'ms' : '—'}</td>
-                <td>${r.cost ? '$' + r.cost.toFixed(4) : '—'}</td>
-                <td>${r.retried ? '↻' : ''}</td>
+            const ts = r.timestamp ? new Date(r.timestamp).toLocaleTimeString('en-US', { hour12: false }) : '-';
+            const codeNum = Number(r.status_code || 0);
+            const sc = codeNum > 0 && codeNum < 300 ? 'badge-200' : codeNum < 500 ? 'badge-400' : 'badge-500';
+            const modelName = r.resolved_model || r.incoming_model || '-';
+            const provName = r.resolved_provider || '-';
+            return `<tr class="clickable" data-inspect-id="${Number(r.id)}">
+                <td class="muted"><code>#${Number(r.id)}</code></td>
+                <td><code>${escapeHtml(ts)}</code></td>
+                <td class="text-cyan"><code>${escapeHtml(modelName)}</code></td>
+                <td>${escapeHtml(provName)}</td>
+                <td><span class="badge ${sc}">${escapeHtml(r.status_code || '-')}</span></td>
+                <td class="num">${r.latency_ms != null ? Number(r.latency_ms) + 'ms' : '-'}</td>
+                <td class="num">${r.cost ? '$' + Number(r.cost).toFixed(4) : '-'}</td>
+                <td class="num">${r.retried ? 'yes' : '-'}</td>
             </tr>`;
         }).join('');
     } catch (e) { console.error('Logs load failed:', e); }
 }
 
-// ─── Inspect page ───
+// --- Payload Inspector ---
 function inspectRequest(id) {
     document.getElementById('inspectId').value = id;
     switchPage('inspect');
@@ -1717,8 +1966,8 @@ async function loadInspect() {
     if (!id) return;
     const el = document.getElementById('inspectContent');
     try {
-        const d = await api(`/api/requests/${id}`);
-        let out = `╔══ REQUEST #${d.id} ══╗\n`;
+        const d = await api(`/api/requests/${encodeURIComponent(id)}`);
+        let out = `=== REQUEST #${d.id} ===\n`;
         out += `  Timestamp   : ${d.timestamp}\n`;
         out += `  Incoming    : ${d.incoming_model}\n`;
         out += `  Resolved    : ${d.resolved_model} via ${d.resolved_provider}\n`;
@@ -1726,285 +1975,300 @@ async function loadInspect() {
         out += `  Status      : ${d.status_code}\n`;
         out += `  Latency     : ${d.latency_ms}ms\n`;
         out += `  Tokens      : ${d.prompt_tokens} in / ${d.completion_tokens} out\n`;
-        out += `  Cost        : $${(d.cost || 0).toFixed(6)}\n`;
+        out += `  Cost        : $${Number(d.cost || 0).toFixed(6)}\n`;
         out += `  Retried     : ${d.retried ? 'YES' : 'no'}\n`;
         if (d.stripped_params) out += `  Stripped    : ${d.stripped_params}\n`;
-        if (d.error) out += `\n╔══ ERROR ══╗\n${d.error}\n`;
+        if (d.error) out += `\n=== ERROR ===\n${d.error}\n`;
         if (d.request_body) {
-            try { out += `\n╔══ REQUEST BODY ══╗\n${JSON.stringify(JSON.parse(d.request_body), null, 2)}\n`; }
-            catch { out += `\n╔══ REQUEST BODY ══╗\n${d.request_body}\n`; }
+            try { out += `\n=== REQUEST BODY ===\n${JSON.stringify(JSON.parse(d.request_body), null, 2)}\n`; }
+            catch { out += `\n=== REQUEST BODY ===\n${d.request_body}\n`; }
         }
-        if (d.response_excerpt) out += `\n╔══ RESPONSE ══╗\n${d.response_excerpt}\n`;
+        if (d.response_excerpt) out += `\n=== RESPONSE ===\n${d.response_excerpt}\n`;
         el.textContent = out;
-        el.className = '';
+        el.className = 'inspect-pre';
     } catch (e) {
         el.textContent = `$ error: request #${id} not found`;
-        el.className = 'text-red';
+        el.className = 'inspect-pre text-red';
     }
 }
 
-// ═══════════════════════════════════════════════════════════════
-// USAGE + LEADERBOARD
-// ═══════════════════════════════════════════════════════════════
-
+// --- Usage + Gamified Leaderboard Podium ---
 function setUsagePeriod(value) {
- usagePeriod = value;
- loadUsage();
+    usagePeriod = value;
+    loadUsage();
 }
 
 async function loadUsage() {
- try {
- const data = await api(`/api/stats/tokens`);
- const periods = data.periods || {};
- const current = periods[usagePeriod] || { total: 0, prompt: 0, completion: 0 };
- document.getElementById('usageTokens').textContent = formatNumber(current.total);
- document.getElementById('usagePrompt').textContent = formatNumber(current.prompt);
- document.getElementById('usageCompletion').textContent = formatNumber(current.completion);
- // usageCost card removed — backend doesn't track cost in /api/stats/tokens
- } catch (e) { console.error('Usage load failed:', e); }
+    try {
+        const data = await api('/api/stats/tokens');
+        const periods = data.periods || {};
+        const current = periods[usagePeriod] || { total: 0, prompt: 0, completion: 0 };
+        const allTime = periods.all || periods['30d'] || current;
+        _routerLifetimeTokens = Number(allTime.total || current.total || 0);
+        renderRouterXpWidgets();
+
+        document.getElementById('usageTokens').textContent = formatNumber(current.total || 0);
+        document.getElementById('usagePrompt').textContent = formatNumber(current.prompt || 0);
+        document.getElementById('usageCompletion').textContent = formatNumber(current.completion || 0);
+    } catch (e) { console.error('Usage load failed:', e); }
 }
 
 async function loadLeaderboard() {
- try {
- const sort = document.getElementById('leaderboardSort')?.value || 'requests';
- const period = document.getElementById('leaderboardPeriod')?.value || usagePeriod;
- const rows = await api(`/api/stats/leaderboard?sort=${sort}&period=${period}&dir=desc`);
- const tbody = document.getElementById('leaderboardBody');
- if (!rows.length) {
- tbody.innerHTML = '<tr><td colspan="7" class="muted">No usage data yet</td></tr>';
- return;
- }
- tbody.innerHTML = rows.map((row, idx) => {
- return `<tr>
- <td class="muted">${idx + 1}</td>
- <td class="text-cyan">${escapeHtml(row.model)}</td>
- <td>${escapeHtml(row.provider)}</td>
- <td class="text-cyan">${formatNumber(row.requests)}</td>
- <td class="text-green">${formatNumber(row.prompt_tokens)}</td>
- <td class="text-amber">${formatNumber(row.completion_tokens)}</td>
- <td class="text-cyan">${formatNumber(row.total_tokens)}</td>
- </tr>`;
- }).join('');
- } catch (e) { console.error('Leaderboard load failed:', e); }
+    try {
+        const sort = document.getElementById('leaderboardSort')?.value || 'requests';
+        const period = document.getElementById('leaderboardPeriod')?.value || usagePeriod;
+        const rows = await api(`/api/stats/leaderboard?sort=${sort}&period=${period}&dir=desc`);
+        const tbody = document.getElementById('leaderboardBody');
+        if (!rows.length) {
+            tbody.innerHTML = '<tr><td colspan="7" class="muted">No model arena usage recorded yet</td></tr>';
+            return;
+        }
+        const sumTok = Math.max(1, rows.reduce((acc, r) => acc + Number(r.total_tokens || 0), 0));
+        const maxTok = Math.max(1, ...rows.map(r => Number(r.total_tokens || 0)));
+
+        tbody.innerHTML = rows.map((row, idx) => {
+            const rank = idx + 1;
+            const rankCls = rank === 1 ? 'rank-chip rank-1'
+                : rank === 2 ? 'rank-chip rank-2'
+                : rank === 3 ? 'rank-chip rank-3'
+                : 'rank-chip';
+            const rowTok = Number(row.total_tokens || 0);
+            const barPct = Math.round((rowTok / maxTok) * 100);
+            const sharePct = ((rowTok / sumTok) * 100).toFixed(1);
+
+            return `<tr>
+                <td><span class="${rankCls}">#${rank}</span></td>
+                <td class="text-cyan"><code>${escapeHtml(row.model)}</code></td>
+                <td>${escapeHtml(row.provider)}</td>
+                <td class="num">${formatNumber(row.requests)}</td>
+                <td class="num text-green">${formatNumber(row.prompt_tokens)}</td>
+                <td class="num text-amber">${formatNumber(row.completion_tokens)}</td>
+                <td class="num">
+                    <div class="share-cell">
+                        <span>${formatNumber(rowTok)} <span class="muted">(${sharePct}%)</span></span>
+                        <span class="share-track"><span class="share-fill" style="width:${Math.max(4, barPct)}%"></span></span>
+                    </div>
+                </td>
+            </tr>`;
+        }).join('');
+    } catch (e) { console.error('Leaderboard load failed:', e); }
 }
 
-// ═══════════════════════════════════════════════════════════════
-// CATALOG — enhanced rendering
-// ═══════════════════════════════════════════════════════════════
-
+// --- Live Model Catalog ---
 let _catalogPage = 1;
 
 function renderCatalog() {
- const search = (document.getElementById('catalogSearch')?.value || '').toLowerCase();
- const providerFilter = document.getElementById('catalogProviderFilter')?.value || '';
- const sortMode = document.getElementById('catalogSort')?.value || 'az';
- const pageSize = document.getElementById('catalogPageSize')?.value || '50';
- const tbody = document.getElementById('catalogBody');
- const paginationEl = document.getElementById('catalogPagination');
+    const search = (document.getElementById('catalogSearch')?.value || '').toLowerCase();
+    const providerFilter = document.getElementById('catalogProviderFilter')?.value || '';
+    const sortMode = document.getElementById('catalogSort')?.value || 'az';
+    const pageSize = document.getElementById('catalogPageSize')?.value || '50';
+    const tbody = document.getElementById('catalogBody');
+    const paginationEl = document.getElementById('catalogPagination');
 
- // Populate provider dropdown once
- const providers = [...new Set((catalogData || []).map(m => m.provider))].sort();
- const provSelect = document.getElementById('catalogProviderFilter');
- if (provSelect && !provSelect.dataset.populated) {
- providers.forEach(p => {
- const opt = document.createElement('option');
- opt.value = p;
- opt.textContent = p;
- provSelect.appendChild(opt);
- });
- provSelect.dataset.populated = '1';
- }
+    const providers = [...new Set((catalogData || []).map(m => m.provider))].sort();
+    const provSelect = document.getElementById('catalogProviderFilter');
+    if (provSelect) {
+        const prevVal = provSelect.value;
+        provSelect.innerHTML = '<option value="">All Providers</option>' +
+            providers.map(p => `<option value="${escapeHtml(p)}"${p === prevVal ? ' selected' : ''}>${escapeHtml(p)}</option>`).join('');
+    }
 
- // Filter
- let filtered = (catalogData || []).filter(m => {
- const matchesSearch = !search || [m.id, m.provider].some(v => String(v).toLowerCase().includes(search));
- const matchesProvider = !providerFilter || m.provider === providerFilter;
- return matchesSearch && matchesProvider;
- });
- if (sortMode === 'za') filtered.sort((a, b) => String(b.id).localeCompare(String(a.id)));
- else filtered.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const filtered = (catalogData || []).filter(m => {
+        const matchesSearch = !search || [m.id, m.provider].some(v => String(v).toLowerCase().includes(search));
+        const matchesProvider = !providerFilter || m.provider === providerFilter;
+        return matchesSearch && matchesProvider;
+    });
+    if (sortMode === 'za') filtered.sort((a, b) => String(b.id).localeCompare(String(a.id)));
+    else filtered.sort((a, b) => String(a.id).localeCompare(String(b.id)));
 
- if (!filtered.length) {
- tbody.innerHTML = `<tr><td colspan="7" class="muted">${catalogData.length ? 'No matches' : 'Click refresh to load'}</td></tr>`;
- if (paginationEl) paginationEl.style.display = 'none';
- return;
- }
+    if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="muted">${catalogData.length ? 'No matching models' : 'Click Refresh Catalog to query providers'}</td></tr>`;
+        if (paginationEl) paginationEl.style.display = 'none';
+        return;
+    }
 
- // Pagination
- let pageRows = filtered;
- if (pageSize !== 'all') {
- const size = parseInt(pageSize, 10) || 50;
- const totalPages = Math.max(1, Math.ceil(filtered.length / size));
- if (_catalogPage > totalPages) _catalogPage = totalPages;
- if (_catalogPage < 1) _catalogPage = 1;
- const start = (_catalogPage - 1) * size;
- pageRows = filtered.slice(start, start + size);
- // Update pagination UI
- if (paginationEl) {
- paginationEl.style.display = 'flex';
- document.getElementById('catalogPageInfo').textContent =
- `Page ${_catalogPage} / ${totalPages} · ${filtered.length} models`;
- document.getElementById('catalogPrev').disabled = _catalogPage === 1;
- document.getElementById('catalogNext').disabled = _catalogPage === totalPages;
- }
- } else if (paginationEl) {
- paginationEl.style.display = 'none';
- }
+    let pageRows = filtered;
+    if (pageSize !== 'all') {
+        const size = parseInt(pageSize, 10) || 50;
+        const totalPages = Math.max(1, Math.ceil(filtered.length / size));
+        if (_catalogPage > totalPages) _catalogPage = totalPages;
+        if (_catalogPage < 1) _catalogPage = 1;
+        const start = (_catalogPage - 1) * size;
+        pageRows = filtered.slice(start, start + size);
+        if (paginationEl) {
+            paginationEl.style.display = 'flex';
+            document.getElementById('catalogPageInfo').textContent = `Page ${_catalogPage} / ${totalPages} (${filtered.length} models)`;
+            document.getElementById('catalogPrev').disabled = _catalogPage === 1;
+            document.getElementById('catalogNext').disabled = _catalogPage === totalPages;
+        }
+    } else if (paginationEl) {
+        paginationEl.style.display = 'none';
+    }
 
- tbody.innerHTML = pageRows.map((m, idx) => {
- const fmt = (n) => n == null ? '—' : formatNumber(n);
- const fmtCurrency = (n) => n == null ? '—' : `$${n.toFixed(4)}`;
- const rowId = `cat-row-${idx}`;
- const detailId = `cat-detail-${idx}`;
- // Build expandable detail HTML
- const details = [];
- if (m.description) details.push(['Description', escapeHtml(m.description)]);
- if (m.owned_by) details.push(['Owned by', escapeHtml(m.owned_by)]);
- if (m.canonical_slug) details.push(['Canonical slug', '<code>' + escapeHtml(m.canonical_slug) + '</code>']);
- if (m.hugging_face_id) details.push(['HuggingFace ID', '<code>' + escapeHtml(m.hugging_face_id) + '</code>']);
- if (m.modality) details.push(['Modality', escapeHtml(m.modality)]);
- if (m.input_modalities?.length) details.push(['Input modalities', m.input_modalities.map(escapeHtml).join(', ')]);
- if (m.tokenizer) details.push(['Tokenizer', escapeHtml(m.tokenizer)]);
- if (m.instruct_type) details.push(['Instruct type', escapeHtml(m.instruct_type)]);
- if (m.supported_parameters?.length) {
-   details.push(['Supported params', m.supported_parameters.map(p => '<span class="param-pill">' + escapeHtml(p) + '</span>').join(' ')]);
- }
- if (m.pricing_raw) {
-   const pricingRows = Object.entries(m.pricing_raw)
-     .map(([k, v]) => `<tr><td class="muted">${escapeHtml(k)}</td><td><code>${escapeHtml(String(v))}</code></td></tr>`)
-     .join('');
-   details.push(['Full pricing', `<table class="detail-mini-table">${pricingRows}</table>`]);
- }
- if (m.per_request_limits) {
-   details.push(['Per-request limits', '<code>' + escapeHtml(JSON.stringify(m.per_request_limits)) + '</code>']);
- }
- if (m.created) {
-   const date = new Date(m.created * 1000).toLocaleDateString();
-   details.push(['Created', date]);
- }
- if (m.deprecated) details.push(['Deprecated', '<span class="text-amber">⚠ yes</span>']);
+    tbody.innerHTML = pageRows.map((m, idx) => {
+        const fmt = (n) => n == null ? '-' : formatNumber(n);
+        const fmtCurrency = (n) => n == null ? '-' : `$${Number(n).toFixed(4)}`;
+        const rowId = `cat-row-${idx}`;
+        const detailId = `cat-detail-${idx}`;
+        const details = [];
+        if (m.description) details.push(['Description', escapeHtml(m.description)]);
+        if (m.owned_by) details.push(['Owned by', escapeHtml(m.owned_by)]);
+        if (m.canonical_slug) details.push(['Canonical slug', '<code>' + escapeHtml(m.canonical_slug) + '</code>']);
+        if (m.hugging_face_id) details.push(['HuggingFace ID', '<code>' + escapeHtml(m.hugging_face_id) + '</code>']);
+        if (m.modality) details.push(['Modality', escapeHtml(m.modality)]);
+        if (m.input_modalities?.length) details.push(['Input modalities', m.input_modalities.map(escapeHtml).join(', ')]);
+        if (m.tokenizer) details.push(['Tokenizer', escapeHtml(m.tokenizer)]);
+        if (m.instruct_type) details.push(['Instruct type', escapeHtml(m.instruct_type)]);
+        if (m.supported_parameters?.length) {
+            details.push(['Supported params', m.supported_parameters.map(p => '<span class="param-pill">' + escapeHtml(p) + '</span>').join(' ')]);
+        }
+        if (m.pricing_raw) {
+            const pricingRows = Object.entries(m.pricing_raw)
+                .map(([k, v]) => `<tr><td class="muted">${escapeHtml(k)}</td><td><code>${escapeHtml(String(v))}</code></td></tr>`)
+                .join('');
+            details.push(['Full pricing', `<table class="detail-mini-table">${pricingRows}</table>`]);
+        }
+        if (m.per_request_limits) {
+            details.push(['Per-request limits', '<code>' + escapeHtml(JSON.stringify(m.per_request_limits)) + '</code>']);
+        }
+        if (m.created) {
+            details.push(['Created', new Date(m.created * 1000).toLocaleDateString()]);
+        }
+        if (m.deprecated) details.push(['Deprecated', '<span class="text-amber">Deprecated</span>']);
 
- const detailHtml = details.map(([k, v]) =>
-   `<div class="catalog-detail-row"><span class="catalog-detail-label">${k}</span><span class="catalog-detail-value">${v}</span></div>`
- ).join('');
+        const detailHtml = details.map(([k, v]) =>
+            `<div class="catalog-detail-row"><span class="catalog-detail-label">${k}</span><span class="catalog-detail-value">${v}</span></div>`
+        ).join('');
 
- return `<tr class="cat-row" id="${rowId}" data-detail="${detailId}" onclick="toggleCatalogDetail('${detailId}')" style="cursor:pointer">
- <td class="text-cyan">${escapeHtml(m.id)} <span class="expand-icon">▸</span></td>
- <td>${escapeHtml(m.provider)}</td>
- <td>${fmt(m.max_context_length)}</td>
- <td>${fmt(m.max_output_tokens)}</td>
- <td>${fmtCurrency(m.input_price)}</td>
- <td>${fmtCurrency(m.output_price)}</td>
- <td>${m.in_tier ? '<span class="text-green">★ yes</span>' : '<span class="muted">—</span>'}</td>
- </tr>
- <tr class="cat-detail-row" id="${detailId}" style="display:none">
- <td colspan="7"><div class="catalog-detail-panel">${detailHtml || '<span class="muted">No additional metadata</span>'}</div></td>
- </tr>`;
- }).join('');
+        return `<tr class="cat-row" id="${rowId}" data-detail="${detailId}">
+            <td class="text-cyan"><code>${escapeHtml(m.id)}</code> <span class="expand-icon">+</span></td>
+            <td>${escapeHtml(m.provider)}</td>
+            <td class="num">${fmt(m.max_context_length)}</td>
+            <td class="num">${fmt(m.max_output_tokens)}</td>
+            <td class="num">${fmtCurrency(m.input_price)}</td>
+            <td class="num">${fmtCurrency(m.output_price)}</td>
+            <td>${m.in_tier ? '<span class="badge badge-online">TIERED</span>' : '<span class="muted">-</span>'}</td>
+        </tr>
+        <tr class="cat-detail-row" id="${detailId}" style="display:none">
+            <td colspan="7"><div class="catalog-detail-panel">${detailHtml || '<span class="muted">No extended metadata reported</span>'}</div></td>
+        </tr>`;
+    }).join('');
 }
 
 function toggleCatalogDetail(id) {
- const row = document.getElementById(id);
- if (!row) return;
- const isOpen = row.style.display !== 'none';
- row.style.display = isOpen ? 'none' : 'table-row';
- // Toggle expand icon
- const triggerRow = document.querySelector(`tr[data-detail="${id}"]`);
- if (triggerRow) {
-   const icon = triggerRow.querySelector('.expand-icon');
-   if (icon) icon.textContent = isOpen ? '▸' : '▾';
- }
+    const row = document.getElementById(id);
+    if (!row) return;
+    const isOpen = row.style.display !== 'none';
+    row.style.display = isOpen ? 'none' : 'table-row';
+    const triggerRow = document.querySelector(`tr[data-detail="${id}"]`);
+    if (triggerRow) {
+        const icon = triggerRow.querySelector('.expand-icon');
+        if (icon) icon.textContent = isOpen ? '+' : '-';
+    }
 }
 
 function catalogPrevPage() { if (_catalogPage > 1) { _catalogPage--; renderCatalog(); } }
 function catalogNextPage() { _catalogPage++; renderCatalog(); }
 function changeCatalogPageSize() { _catalogPage = 1; renderCatalog(); }
-
 function filterCatalog() { _catalogPage = 1; renderCatalog(); }
-
 function loadCatalog() { return catalogData.length ? renderCatalog() : refreshCatalog(); }
 
 async function refreshCatalog() {
- try {
- catalogData = await api('/api/catalog?refresh=true');
- renderCatalog();
- } catch (e) { console.error('Catalog refresh failed:', e); }
+    try {
+        catalogData = await api('/api/catalog?refresh=true');
+        renderCatalog();
+        uiToast(`Loaded ${catalogData.length} models`);
+    } catch (e) {
+        console.error('Catalog refresh failed:', e);
+        uiToast('Catalog refresh failed: ' + e.message, 'error');
+    }
 }
 
-
-function escapeAttr(s) {
-    return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])).replace(/'/g, "\\'");
-}
-
+// --- Formatting & Escaping ---
 function escapeHtml(text) {
- return String(text ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    return String(text ?? '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[m]));
 }
 
 function formatNumber(n) {
-	if (n == null) return '—';
-	const num = Number(n);
-	if (!Number.isFinite(num)) return String(n);
-	return num.toLocaleString();
+    if (n == null) return '-';
+    const num = Number(n);
+    if (!Number.isFinite(num)) return String(n);
+    return num.toLocaleString();
 }
 
 function formatTokens(n) {
-	if (n == null) return '—';
-	const num = Number(n);
-	if (!Number.isFinite(num)) return String(n);
-	if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}m`;
-	if (num >= 1_000) return `${(num / 1_000).toFixed(1)}k`;
-	return num.toLocaleString();
+    if (n == null) return '-';
+    const num = Number(n);
+    if (!Number.isFinite(num)) return String(n);
+    if (num >= 1_000_000) return `${(num / 1_000_000).toFixed(1)}m`;
+    if (num >= 1_000) return `${(num / 1_000).toFixed(1)}k`;
+    return num.toLocaleString();
 }
 
 async function loadLogoVersion() {
-	try {
-		const data = await api('/api/version');
-		const el = document.getElementById('logoVersion');
-		if (el && data.version) el.textContent = data.version;
-	} catch { /* fail silent */ }
+    try {
+        const data = await api('/api/version');
+        const ver = (data && data.version && data.version !== 'unknown') ? data.version : 'v9.0';
+        const el = document.getElementById('logoVersion');
+        const sysVer = document.getElementById('sysInfoVersion');
+        if (el) el.textContent = ver;
+        if (sysVer) sysVer.textContent = `FLLMingo ${ver}`;
+    } catch (_) {}
 }
 
+// --- Raw Config Editor (Secret-safe round-trip via PUT /api/config) ---
 async function loadConfig() {
     try {
         const cfg = await api('/api/config');
         document.getElementById('configEditor').value = JSON.stringify(cfg, null, 2);
-        document.getElementById('configStatus').textContent = '$ config loaded (keys redacted)';
-        document.getElementById('configStatus').className = 'muted';
+        const st = document.getElementById('configStatus');
+        st.textContent = '$ config loaded (env-backed secrets preserved automatically on save)';
+        st.className = 'panel-foot muted';
     } catch (e) {
-        document.getElementById('configStatus').textContent = `$ error: ${e.message}`;
-        document.getElementById('configStatus').className = 'text-red';
+        const st = document.getElementById('configStatus');
+        st.textContent = `$ error: ${e.message}`;
+        st.className = 'panel-foot text-red';
     }
 }
 
 async function saveConfig() {
+    const st = document.getElementById('configStatus');
     try {
-        await api('/api/config', { method: 'PUT', body: document.getElementById('configEditor').value });
-        document.getElementById('configStatus').textContent = '$ config saved ✓';
-        document.getElementById('configStatus').className = 'text-green';
+        await api('/api/config', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/x-yaml' },
+            body: document.getElementById('configEditor').value,
+        });
+        st.textContent = '$ config saved and hot-reloaded';
+        st.className = 'panel-foot text-green';
+        uiToast('Configuration saved & reloaded');
     } catch (e) {
-        document.getElementById('configStatus').textContent = `$ error: ${e.message}`;
-        document.getElementById('configStatus').className = 'text-red';
+        st.textContent = `$ error: ${e.message}`;
+        st.className = 'panel-foot text-red';
     }
 }
 
-// ═══════════════════════════════════════════════════════════════
-// API KEY MANAGEMENT
-// ═══════════════════════════════════════════════════════════════
-
+// --- Client API Key Management (full width, zero button clipping, delegated actions) ---
 async function loadApiKeys() {
     try {
         const keys = await api('/api/keys');
         const tbody = document.getElementById('keysBody');
         if (!keys.length) {
-            tbody.innerHTML = '<tr><td colspan="8" class="muted">No API keys. Click [+ GENERATE KEY] to create one.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="muted">No client API keys issued yet. Click + Generate Key.</td></tr>';
             return;
         }
         tbody.innerHTML = keys.map(k => {
-            const masked = k.key_prefix + '••••••••';
+            const masked = escapeHtml(k.key_prefix || 'sk-') + '********';
             const expiry = k.expires_at ? new Date(k.expires_at).toLocaleDateString('en-US') : 'Never';
-            const isExpiringSoon = k.expires_at && new Date(k.expires_at).getTime() - Date.now() < 7 * 86400000;
-            const quota = k.quota_requests ? `${k.quota_requests} / ${k.quota_period || '—'}` : 'Unlimited';
-            const usage = k.usage_count || 0;
+            const isExpiringSoon = k.expires_at && (new Date(k.expires_at).getTime() - Date.now() < 7 * 86400000);
+            const quota = k.quota_requests ? `${formatNumber(k.quota_requests)} / ${escapeHtml(k.quota_period || '-')}` : 'Unlimited';
+            const usage = formatNumber(k.usage_count || 0);
             const scopes = (k.allowed_tiers && k.allowed_tiers.length)
                 ? k.allowed_tiers.map(t => `<span class="param-pill">${escapeHtml(t)}</span>`).join(' ')
                 : '<span class="muted">all</span>';
@@ -2015,15 +2279,15 @@ async function loadApiKeys() {
                 : '<span class="badge badge-online">ACTIVE</span>';
             return `<tr>
                 <td>${escapeHtml(k.name)}</td>
-                <td class="muted" style="font-size:11px">${masked}</td>
+                <td class="muted"><code>${masked}</code></td>
                 <td>${scopes}</td>
-                <td class="${isExpiringSoon ? 'text-amber' : ''}">${expiry}</td>
+                <td class="${isExpiringSoon ? 'text-amber' : ''}">${escapeHtml(expiry)}</td>
                 <td>${quota}</td>
-                <td>${usage}</td>
+                <td class="num">${usage}</td>
                 <td>${statusBadge}</td>
-                <td>
-                    <button class="term-btn-sm" onclick="renewKey(${k.id})">[RENEW]</button>
-                    <button class="term-btn-sm btn-danger" onclick="revokeKey(${k.id})">[REVOKE]</button>
+                <td class="num">
+                    <button class="term-btn-sm" type="button" data-action="renew-key" data-id="${Number(k.id)}">Rotate</button>
+                    <button class="term-btn-sm btn-danger" type="button" data-action="revoke-key" data-id="${Number(k.id)}">Revoke</button>
                 </td>
             </tr>`;
         }).join('');
@@ -2035,34 +2299,32 @@ async function showGenerateKeyModal() {
     document.getElementById('newKeyExpiry').value = '';
     document.getElementById('newKeyQuota').value = '';
     document.getElementById('newKeyPeriod').value = '';
-    // Populate tier checkboxes
     const wrap = document.getElementById('newKeyTiersWrap');
     if (wrap) {
-        wrap.innerHTML = '<span class="muted">Loading...</span>';
+        wrap.innerHTML = '<span class="muted">Loading tiers...</span>';
         try {
             const tiers = await api('/api/tiers');
             const names = Object.keys(tiers);
             wrap.innerHTML = names.length
-                ? names.map(n => `<label class="tier-check"><input type="checkbox" value="${escapeHtml(n)}" /> ${escapeHtml(n)}</label>`).join('')
+                ? names.map(n => `<label class="tier-check"><input type="checkbox" value="${escapeHtml(n)}" /> <span>${escapeHtml(n)}</span></label>`).join('')
                 : '<span class="muted">No tiers defined</span>';
         } catch (_) {
             wrap.innerHTML = '<span class="text-red">Failed to load tiers</span>';
         }
     }
-    document.getElementById('generateKeyModal').style.display = 'flex';
+    openModal('generateKeyModal');
 }
 
 async function generateKey() {
     const name = document.getElementById('newKeyName').value.trim();
-    if (!name) return alert('Name is required');
+    if (!name) { uiToast('Key label is required', 'warn'); return; }
     const body = { name };
     const expiry = document.getElementById('newKeyExpiry').value;
     if (expiry) body.expires_at = new Date(expiry).toISOString();
-    const quota = parseInt(document.getElementById('newKeyQuota').value);
+    const quota = parseInt(document.getElementById('newKeyQuota').value, 10);
     if (quota) body.quota_requests = quota;
     const period = document.getElementById('newKeyPeriod').value;
     if (period) body.quota_period = period;
-    // Collect checked tier scopes
     const checks = document.querySelectorAll('#newKeyTiersWrap input[type="checkbox"]:checked');
     const tiers = Array.from(checks).map(c => c.value);
     if (tiers.length) body.allowed_tiers = tiers;
@@ -2072,9 +2334,11 @@ async function generateKey() {
         closeModal('generateKeyModal');
         document.getElementById('revealedKey').value = result.key;
         document.getElementById('copyStatus').textContent = '';
-        document.getElementById('revealKeyModal').style.display = 'flex';
+        openModal('revealKeyModal');
         loadApiKeys();
-    } catch (e) { alert(`Failed: ${e.message}`); }
+    } catch (e) {
+        uiToast(`Key generation failed: ${e.message}`, 'error');
+    }
 }
 
 async function copyRevealedKey() {
@@ -2094,79 +2358,97 @@ async function copyRevealedKey() {
     }
     if (status) {
         status.innerHTML = success
-            ? '<span class="text-green">> copied to clipboard ✓</span>'
-            : '<span class="text-red">> copy failed — select and copy manually</span>';
+            ? '<span class="text-green">Copied to clipboard</span>'
+            : '<span class="text-red">Auto-copy blocked - select and copy manually</span>';
         setTimeout(() => { if (status) status.textContent = ''; }, 3000);
     }
     input.blur();
 }
 
 async function revokeKey(id) {
-    if (!confirm('Revoke this API key? This cannot be undone.')) return;
+    const ok = await uiConfirm('Revoke this API key immediately? This cannot be undone.', 'Revoke API Key', true);
+    if (!ok) return;
     try {
-        await api(`/api/keys/${id}`, { method: 'DELETE' });
+        await api(`/api/keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        uiToast('API key revoked');
         loadApiKeys();
-    } catch (e) { alert(`Failed: ${e.message}`); }
+    } catch (e) {
+        uiToast(`Failed: ${e.message}`, 'error');
+    }
 }
 
 async function renewKey(id) {
-    if (!confirm('Rotate this key? The old key will stop working immediately.')) return;
+    const ok = await uiConfirm('Rotate this API key? The previous secret will stop working immediately.', 'Rotate API Key', true);
+    if (!ok) return;
     try {
-        const result = await api(`/api/keys/${id}/renew`, { method: 'POST' });
+        const result = await api(`/api/keys/${encodeURIComponent(id)}/renew`, { method: 'POST' });
         document.getElementById('revealedKey').value = result.key;
-        document.getElementById('revealKeyModal').style.display = 'flex';
+        document.getElementById('copyStatus').textContent = '';
+        openModal('revealKeyModal');
         loadApiKeys();
-    } catch (e) { alert(`Failed: ${e.message}`); }
+    } catch (e) {
+        uiToast(`Rotation failed: ${e.message}`, 'error');
+    }
 }
 
-// ── Content Filter Bypass ──
+// --- Bidirectional Text Transform (Content Filter Bypass) ---
 async function loadContentFilterBypass() {
     try {
         const data = await api('/api/settings/content-filter-bypass');
-        document.getElementById('cfbEnabled').checked = data.enabled;
-        document.getElementById('cfbMode').value = data.mode;
+        document.getElementById('cfbEnabled').checked = Boolean(data.enabled);
+        document.getElementById('cfbMode').value = data.mode || 'symbol';
         document.getElementById('cfbProviders').value = (data.target_providers || []).join(', ');
+        document.getElementById('cfbExtraWords').value = (data.extra_words || []).join(', ');
+        document.getElementById('cfbCodeSafe').checked = (data.code_safe !== false);
+        document.getElementById('cfbIncludeTools').checked = (data.include_tool_messages !== false);
+        document.getElementById('cfbDeobfuscate').checked = (data.deobfuscate_response !== false);
     } catch (e) { console.error('cfb load', e); }
 }
 
 async function saveContentFilterBypass() {
     const providers = document.getElementById('cfbProviders').value
         .split(',').map(s => s.trim()).filter(Boolean);
+    const extraWords = document.getElementById('cfbExtraWords').value
+        .split(',').map(s => s.trim()).filter(Boolean);
     const payload = {
         enabled: document.getElementById('cfbEnabled').checked,
         mode: document.getElementById('cfbMode').value,
         target_providers: providers,
+        extra_words: extraWords,
+        code_safe: document.getElementById('cfbCodeSafe').checked,
+        include_tool_messages: document.getElementById('cfbIncludeTools').checked,
+        deobfuscate_response: document.getElementById('cfbDeobfuscate').checked,
     };
     try {
         await api('/api/settings/content-filter-bypass', { method: 'PUT', body: JSON.stringify(payload) });
-        document.getElementById('cfbStatus').innerHTML = '<span class="badge-online">✓ Saved</span>';
+        document.getElementById('cfbStatus').innerHTML = '<span class="badge badge-online">SAVED</span>';
         setTimeout(() => { const el = document.getElementById('cfbStatus'); if (el) el.innerHTML = ''; }, 3000);
     } catch (e) {
-        document.getElementById('cfbStatus').innerHTML = '<span class="badge-offline">✗ ' + escapeHtml(e.message) + '</span>';
+        document.getElementById('cfbStatus').innerHTML = '<span class="badge badge-offline">ERROR: ' + escapeHtml(e.message) + '</span>';
     }
 }
 
-// ── Circuit Breaker ──
+// --- Circuit Breaker ---
 async function loadCircuitBreaker() {
     try {
         const data = await api('/api/settings/circuit-breaker');
-        document.getElementById('cbEnabled').checked = data.enabled;
-        document.getElementById('cbThreshold').value = data.failure_threshold;
-        document.getElementById('cbRecovery').value = data.recovery_timeout;
+        document.getElementById('cbEnabled').checked = Boolean(data.enabled);
+        document.getElementById('cbThreshold').value = data.failure_threshold ?? 3;
+        document.getElementById('cbRecovery').value = data.recovery_timeout ?? 60;
     } catch (e) { console.error('cb load', e); }
 }
 
 async function saveCircuitBreaker() {
     const payload = {
         enabled: document.getElementById('cbEnabled').checked,
-        failure_threshold: parseInt(document.getElementById('cbThreshold').value) || 3,
-        recovery_timeout: parseInt(document.getElementById('cbRecovery').value) || 60,
+        failure_threshold: parseInt(document.getElementById('cbThreshold').value, 10) || 3,
+        recovery_timeout: parseInt(document.getElementById('cbRecovery').value, 10) || 60,
     };
     try {
         await api('/api/settings/circuit-breaker', { method: 'PUT', body: JSON.stringify(payload) });
-        document.getElementById('cbStatus').innerHTML = '<span class="badge-online">✓ Saved</span>';
+        document.getElementById('cbStatus').innerHTML = '<span class="badge badge-online">SAVED</span>';
         setTimeout(() => { const el = document.getElementById('cbStatus'); if (el) el.innerHTML = ''; }, 3000);
     } catch (e) {
-        document.getElementById('cbStatus').innerHTML = '<span class="badge-offline">✗ ' + escapeHtml(e.message) + '</span>';
+        document.getElementById('cbStatus').innerHTML = '<span class="badge badge-offline">ERROR: ' + escapeHtml(e.message) + '</span>';
     }
 }

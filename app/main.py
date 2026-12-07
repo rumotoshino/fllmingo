@@ -348,6 +348,29 @@ async def api_update_circuit_breaker(request: Request):
     return {"status": "ok"}
 
 
+@app.get("/api/settings/health-probe")
+async def api_get_health_probe():
+    """Return current health_probe config."""
+    hp = get_config().get("health_probe", {}) or {}
+    return {
+        "enabled": bool(hp.get("enabled", False)),
+        "interval_seconds": max(60, int(hp.get("interval_seconds", 300))),
+    }
+
+
+@app.put("/api/settings/health-probe")
+async def api_update_health_probe(request: Request):
+    """Update health_probe config safely without exposing or clobbering provider secrets."""
+    body = await request.json()
+    cfg = get_config()
+    cfg["health_probe"] = {
+        "enabled": bool(body.get("enabled", False)),
+        "interval_seconds": max(60, int(body.get("interval_seconds", 300))),
+    }
+    _save_config_yaml(cfg)
+    return {"status": "ok"}
+
+
 @app.get("/api/settings/passthrough")
 async def api_get_passthrough():
     """Return current passthrough config."""
@@ -1059,40 +1082,70 @@ async def api_request_detail(req_id: int):
 
 @app.get("/api/config")
 async def api_get_config():
-    """Return current config (keys redacted)."""
+    """Return current config (runtime-resolved env keys stripped, inline secrets redacted)."""
     cfg = get_config()
-    # Redact keys
     safe = json.loads(json.dumps(cfg))
     for prov in safe.get("providers", {}).values():
-        if "key" in prov:
-            k = prov["key"]
+        if not isinstance(prov, dict):
+            continue
+        if "key_env" in prov:
+            prov.pop("key", None)
+        elif "key" in prov:
+            k = str(prov["key"])
             prov["key"] = k[:4] + "..." + k[-4:] if len(k) > 8 else "***"
-    if "server" in safe and "auth_token" in safe["server"]:
-        safe["server"]["auth_token"] = "***"
+        if "keys_env" in prov:
+            prov.pop("keys", None)
+    if "server" in safe and isinstance(safe["server"], dict):
+        if safe["server"].get("auth_token_env"):
+            safe["server"].pop("auth_token", None)
+        elif "auth_token" in safe["server"]:
+            safe["server"]["auth_token"] = "***"
     return safe
 
 
 @app.put("/api/config")
 async def api_update_config(request: Request):
-    """Update config.yaml (saves and hot-reloads)."""
+    """Update config.yaml (saves and hot-reloads without clobbering env-backed secrets)."""
     from .config import _config_path
     if _config_path is None:
         raise HTTPException(500, "Config path not set")
     body = await request.body()
-    # Validate YAML before writing
     import yaml
     try:
         parsed = yaml.safe_load(body.decode("utf-8"))
         if not isinstance(parsed, dict):
-            raise ValueError("Config must be a YAML mapping")
+            raise ValueError("Config must be a YAML/JSON mapping")
     except yaml.YAMLError as e:
         raise HTTPException(400, f"Invalid YAML: {e}")
     except ValueError as e:
         raise HTTPException(400, str(e))
-    # Write new config
-    _config_path.write_text(body.decode("utf-8"), encoding="utf-8")
-    # Force reload
-    load_config()
+
+    # Strip any redacted/env-resolved secret placeholders before persisting
+    existing_cfg = get_config()
+    for pname, prov in (parsed.get("providers") or {}).items():
+        if not isinstance(prov, dict):
+            continue
+        if "key_env" in prov:
+            prov.pop("key", None)
+        elif "key" in prov and ("..." in str(prov["key"]) or str(prov["key"]) == "***"):
+            old_k = ((existing_cfg.get("providers") or {}).get(pname) or {}).get("key")
+            if old_k:
+                prov["key"] = old_k
+            else:
+                prov.pop("key", None)
+        if "keys_env" in prov:
+            prov.pop("keys", None)
+    if isinstance(parsed.get("server"), dict):
+        if parsed["server"].get("auth_token_env"):
+            parsed["server"].pop("auth_token", None)
+        elif parsed["server"].get("auth_token") == "***":
+            old_tok = (existing_cfg.get("server") or {}).get("auth_token")
+            if old_tok:
+                parsed["server"]["auth_token"] = old_tok
+            else:
+                parsed["server"].pop("auth_token", None)
+
+    _save_config_yaml(parsed)
     return {"status": "ok", "message": "Config updated and reloaded"}
 
 
@@ -1523,7 +1576,10 @@ def _save_config_yaml(cfg: dict):
     # Remove resolved keys before saving
     save_cfg = json.loads(json.dumps(cfg))
     for prov in save_cfg.get("providers", {}).values():
-        prov.pop("key", None)
+        if isinstance(prov, dict):
+            prov.pop("key", None)
+            if "keys_env" in prov:
+                prov.pop("keys", None)
     server_cfg = save_cfg.get("server", {})
     if server_cfg.get("auth_token_env"):
         # Token is sourced from .env via auth_token_env — safe to strip, it'll re-resolve
@@ -1945,19 +2001,19 @@ async def api_change_password(request: Request):
 
 @app.get("/api/budget/status")
 async def api_budget_status():
-    """Current budget usage vs caps."""
-    cfg = get_config().get("budget", {})
-    if not cfg.get("enabled", False):
-        return {"enabled": False}
+    """Current budget usage vs caps (always includes configured limits & auto_pause)."""
+    cfg = get_config().get("budget", {}) or {}
+    enabled = bool(cfg.get("enabled", False))
     today_cost = (await db.get_daily_stats()).get("total_cost", 0)
     monthly_cost = await db.get_monthly_cost()
     daily_cap = float(cfg.get("daily_limit", 0))
     monthly_cap = float(cfg.get("monthly_limit", 0))
     return {
-        "enabled": True,
-        "daily": {"used": today_cost, "limit": daily_cap, "exceeded": daily_cap > 0 and today_cost >= daily_cap},
-        "monthly": {"used": monthly_cost, "limit": monthly_cap, "exceeded": monthly_cap > 0 and monthly_cost >= monthly_cap},
+        "enabled": enabled,
+        "daily": {"used": today_cost, "limit": daily_cap, "exceeded": enabled and daily_cap > 0 and today_cost >= daily_cap},
+        "monthly": {"used": monthly_cost, "limit": monthly_cap, "exceeded": enabled and monthly_cap > 0 and monthly_cost >= monthly_cap},
         "alert_at_percent": int(cfg.get("alert_at_percent", 80)),
+        "auto_pause": bool(cfg.get("auto_pause", False)),
     }
 
 
@@ -2376,13 +2432,20 @@ async def _broadcast_ws(event_type: str, data: Any):
 async def dashboard():
     index = STATIC_DIR / "index.html"
     if index.exists():
-        html = index.read_text()
-        # Inject version as cache-busting query param so browsers fetch fresh assets on every deploy
+        html = index.read_text(encoding="utf-8")
         import re
-        ver = app.version
-        html = re.sub(r'style\.css(\?v=[^"]*)?', f'style.css?v={ver}', html)
-        html = re.sub(r'app\.js(\?v=[^"]*)?', f'app.js?v={ver}', html)
-        return HTMLResponse(html)
+        mtimes = [
+            int((STATIC_DIR / fname).stat().st_mtime)
+            for fname in ("index.html", "style.css", "app.js")
+            if (STATIC_DIR / fname).exists()
+        ]
+        stamp = f"{app.version}-{max(mtimes) if mtimes else 0}"
+        html = re.sub(r'style\.css(\?v=[^"]*)?', f'style.css?v={stamp}', html)
+        html = re.sub(r'app\.js(\?v=[^"]*)?', f'app.js?v={stamp}', html)
+        return HTMLResponse(
+            html,
+            headers={"Cache-Control": "no-store, must-revalidate"},
+        )
     return HTMLResponse("<h1>FLLMingo</h1><p>Static files not found</p>")
 
 
