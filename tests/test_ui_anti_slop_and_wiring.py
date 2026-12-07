@@ -19,12 +19,19 @@ BANNED_EMOJIS = (
 )
 
 
-def test_self_hosted_modern_fonts_present_and_declared():
+def test_self_hosted_noble_fonts_present_and_declared():
     fonts = STATIC / "fonts"
-    for fname in ("Oxanium.ttf", "JetBrainsMono-Regular.woff2", "JetBrainsMono-Bold.woff2"):
+    for fname in (
+        "CormorantGaramond.ttf",
+        "CormorantGaramond-Italic.ttf",
+        "PlusJakartaSans.ttf",
+        "JetBrainsMono-Regular.woff2",
+        "JetBrainsMono-Bold.woff2",
+    ):
         assert (fonts / fname).is_file(), f"Missing self-hosted font: {fname}"
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    assert "Oxanium" in css and "JetBrains Mono" in css
+    assert "Cormorant Garamond" in css and "Plus Jakarta Sans" in css and "JetBrains Mono" in css
+    assert "#00e87b" not in css.lower() and "#00ff88" not in css.lower()
     assert "body::after" not in css, "Fullscreen CRT scanline overlay must be removed"
 
 

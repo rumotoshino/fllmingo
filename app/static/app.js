@@ -96,23 +96,37 @@ function toggleSecretInput(inputId, btn) {
     }
 }
 
-// --- Gamified Router Progression & Shield HUD ---
+// --- Noble Academy Progression & Charter Concord ---
 const ROUTER_RANKS = [
-    'Packet Scout',
-    'Stream Strider',
-    'Circuit Ranger',
-    'Neural Switch',
-    'Mesh Commander',
-    'Quantum Relay',
-    'Arch-Router',
+    'Fellow',
+    'Archivist',
+    'Lector',
+    'Provost',
+    'Chancellor',
+    'Grand Patron',
+    'Nobel Laureate',
 ];
+
+function toRoman(num) {
+    const n = Math.max(1, Math.min(3999, Math.floor(Number(num) || 1)));
+    const map = [
+        [1000, 'M'], [900, 'CM'], [500, 'D'], [400, 'CD'],
+        [100, 'C'], [90, 'XC'], [50, 'L'], [40, 'XL'],
+        [10, 'X'], [9, 'IX'], [5, 'V'], [4, 'IV'], [1, 'I'],
+    ];
+    let rem = n;
+    let out = '';
+    for (const [val, sym] of map) {
+        while (rem >= val) { out += sym; rem -= val; }
+    }
+    return out;
+}
 
 function computeRouterProgression(tokens, requests) {
     const safeTok = Math.max(0, Number(tokens) || 0);
     const safeReq = Math.max(0, Number(requests) || 0);
     const totalXp = Math.floor(safeTok / 250) + (safeReq * 5);
 
-    // Smooth quadratic XP curve: level L starts at 500 * (L - 1)^1.6
     let level = 1;
     while (level < 99 && totalXp >= Math.floor(500 * Math.pow(level, 1.55))) {
         level++;
@@ -124,6 +138,7 @@ function computeRouterProgression(tokens, requests) {
     const rankIdx = Math.min(ROUTER_RANKS.length - 1, Math.floor((level - 1) / 3));
     return {
         level,
+        roman: toRoman(level),
         title: ROUTER_RANKS[rankIdx],
         totalXp,
         nextCeil,
@@ -141,12 +156,12 @@ function renderRouterXpWidgets() {
     const tbLvl = document.getElementById('topbarLevel');
     const tbTitle = document.getElementById('topbarRankTitle');
 
-    if (sbLvl) sbLvl.textContent = `LVL ${prog.level}`;
+    if (sbLvl) sbLvl.textContent = `ORD. ${prog.roman}`;
     if (sbTitle) sbTitle.textContent = prog.title;
     if (sbFill) sbFill.style.width = `${prog.pct}%`;
-    if (sbXp) sbXp.textContent = `${formatTokens(prog.totalXp)} XP`;
-    if (sbNext) sbNext.textContent = `Next: ${formatTokens(prog.nextCeil)}`;
-    if (tbLvl) tbLvl.textContent = `LVL ${prog.level}`;
+    if (sbXp) sbXp.textContent = `${formatTokens(prog.totalXp)} Merit`;
+    if (sbNext) sbNext.textContent = `Threshold ${formatTokens(prog.nextCeil)}`;
+    if (tbLvl) tbLvl.textContent = `ORD. ${prog.roman}`;
     if (tbTitle) tbTitle.textContent = prog.title;
 }
 
@@ -715,15 +730,15 @@ function applyTheme(name, persist = true) {
     }
     if (toggleBtn) {
         const labels = {
-            dark: 'Tactical Dark',
-            light: 'Clean Light',
-            vscode: 'VS Code',
-            amoled: 'Obsidian',
-            solarized: 'Solarized',
-            nord: 'Nord',
+            dark: 'Royal Basalte',
+            light: 'Stockholm Vellum',
+            vscode: 'Library Walnut',
+            amoled: 'Obsidian Gold',
+            solarized: 'Prussian Archive',
+            nord: 'Nordic Chancery',
         };
-        toggleBtn.title = `Theme: ${labels[theme]} (click to cycle)`;
-        toggleBtn.setAttribute('aria-label', `Current theme ${labels[theme]}; switch theme`);
+        toggleBtn.title = `Folio: ${labels[theme]} (click to cycle)`;
+        toggleBtn.setAttribute('aria-label', `Current folio ${labels[theme]}; switch palette`);
     }
 
     const meta = document.querySelector('meta[name="theme-color"]');
@@ -1452,15 +1467,8 @@ async function loadProviders() {
 
             return `<div class="provider-card">
                 <div class="provider-card-header">
-                    <div class="provider-title-group">
-                        <span class="provider-card-name" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
-                        <span class="badge ${statusBadge}">${statusLabel}</span>
-                    </div>
-                    <div class="provider-card-actions">
-                        ${resetBtn}
-                        <button class="term-btn-sm" type="button" data-action="edit-provider" data-name="${escapeHtml(p.name)}">Edit</button>
-                        <button class="term-btn-sm btn-danger" type="button" data-action="delete-provider" data-name="${escapeHtml(p.name)}">Delete</button>
-                    </div>
+                    <span class="provider-card-name" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</span>
+                    <span class="badge ${statusBadge}">${statusLabel}</span>
                 </div>
                 <div class="provider-endpoint-box" title="${escapeHtml(p.endpoint)}">${escapeHtml(p.endpoint)}</div>
                 <div class="provider-card-details">
@@ -1473,10 +1481,15 @@ async function loadProviders() {
                 </div>
                 <div class="provider-hp">
                     <div class="provider-hp-top">
-                        <span class="provider-hp-label">HP ${hp}/100</span>
-                        <span class="provider-hp-meta">${total > 0 ? ((total - fails) / total * 100).toFixed(1) + '% success' : 'No traffic yet'}</span>
+                        <span class="provider-hp-label">FIDELITY ${hp}/100</span>
+                        <span class="provider-hp-meta">${total > 0 ? ((total - fails) / total * 100).toFixed(1) + '% concord' : 'Unblemished'}</span>
                     </div>
                     <div class="provider-hp-bar"><div class="provider-hp-fill ${hpClass}" style="width:${hp}%"></div></div>
+                </div>
+                <div class="provider-card-actions">
+                    ${resetBtn}
+                    <button class="term-btn-sm" type="button" data-action="edit-provider" data-name="${escapeHtml(p.name)}">Edit</button>
+                    <button class="term-btn-sm btn-danger" type="button" data-action="delete-provider" data-name="${escapeHtml(p.name)}">Delete</button>
                 </div>
             </div>`;
         }).join('');
@@ -2023,10 +2036,20 @@ async function loadLeaderboard() {
             tbody.innerHTML = '<tr><td colspan="7" class="muted">No model arena usage recorded yet</td></tr>';
             return;
         }
-        const sumTok = Math.max(1, rows.reduce((acc, r) => acc + Number(r.total_tokens || 0), 0));
-        const maxTok = Math.max(1, ...rows.map(r => Number(r.total_tokens || 0)));
+        const sortedRows = [...rows].sort((a, b) => {
+            if (sort === 'requests') {
+                const diff = Number(b.requests || 0) - Number(a.requests || 0);
+                if (diff !== 0) return diff;
+            } else if (sort === 'cost') {
+                const diff = Number(b.cost || 0) - Number(a.cost || 0);
+                if (diff !== 0) return diff;
+            }
+            return Number(b.total_tokens || 0) - Number(a.total_tokens || 0);
+        });
+        const sumTok = Math.max(1, sortedRows.reduce((acc, r) => acc + Number(r.total_tokens || 0), 0));
+        const maxTok = Math.max(1, ...sortedRows.map(r => Number(r.total_tokens || 0)));
 
-        tbody.innerHTML = rows.map((row, idx) => {
+        tbody.innerHTML = sortedRows.map((row, idx) => {
             const rank = idx + 1;
             const rankCls = rank === 1 ? 'rank-chip rank-1'
                 : rank === 2 ? 'rank-chip rank-2'
@@ -2037,7 +2060,7 @@ async function loadLeaderboard() {
             const sharePct = ((rowTok / sumTok) * 100).toFixed(1);
 
             return `<tr>
-                <td><span class="${rankCls}">#${rank}</span></td>
+                <td><span class="${rankCls}">${toRoman(rank)}</span></td>
                 <td class="text-cyan"><code>${escapeHtml(row.model)}</code></td>
                 <td>${escapeHtml(row.provider)}</td>
                 <td class="num">${formatNumber(row.requests)}</td>
@@ -2214,7 +2237,7 @@ function formatTokens(n) {
 async function loadLogoVersion() {
     try {
         const data = await api('/api/version');
-        const ver = (data && data.version && data.version !== 'unknown') ? data.version : 'v9.0';
+        const ver = (data && data.version && data.version !== 'unknown') ? `Laureate ${data.version}` : 'Laureate';
         const el = document.getElementById('logoVersion');
         const sysVer = document.getElementById('sysInfoVersion');
         if (el) el.textContent = ver;
