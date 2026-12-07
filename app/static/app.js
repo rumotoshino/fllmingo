@@ -587,7 +587,7 @@ async function loadLatency() {
         }
         tbody.innerHTML = data.providers.map(p => `
             <tr>
-                <td>${escapeHtml(p.provider)}</td>
+                <td><code>${escapeHtml(p.provider)}</code></td>
                 <td class="num">${formatNumber(p.count)}</td>
                 <td class="num">${p.p50}ms</td>
                 <td class="num ${p.p95 > 5000 ? 'text-amber' : ''}">${p.p95}ms</td>
@@ -1957,7 +1957,7 @@ async function loadLogs() {
                 <td class="muted"><code>#${Number(r.id)}</code></td>
                 <td><code>${escapeHtml(ts)}</code></td>
                 <td class="text-cyan"><code>${escapeHtml(modelName)}</code></td>
-                <td>${escapeHtml(provName)}</td>
+                <td><code>${escapeHtml(provName)}</code></td>
                 <td><span class="badge ${sc}">${escapeHtml(r.status_code || '-')}</span></td>
                 <td class="num">${r.latency_ms != null ? Number(r.latency_ms) + 'ms' : '-'}</td>
                 <td class="num">${r.cost ? '$' + Number(r.cost).toFixed(4) : '-'}</td>
@@ -2062,7 +2062,7 @@ async function loadLeaderboard() {
             return `<tr>
                 <td><span class="${rankCls}">${toRoman(rank)}</span></td>
                 <td class="text-cyan"><code>${escapeHtml(row.model)}</code></td>
-                <td>${escapeHtml(row.provider)}</td>
+                <td><code>${escapeHtml(row.provider)}</code></td>
                 <td class="num">${formatNumber(row.requests)}</td>
                 <td class="num text-green">${formatNumber(row.prompt_tokens)}</td>
                 <td class="num text-amber">${formatNumber(row.completion_tokens)}</td>
@@ -2165,7 +2165,7 @@ function renderCatalog() {
 
         return `<tr class="cat-row" id="${rowId}" data-detail="${detailId}">
             <td class="text-cyan"><code>${escapeHtml(m.id)}</code> <span class="expand-icon">+</span></td>
-            <td>${escapeHtml(m.provider)}</td>
+            <td><code>${escapeHtml(m.provider)}</code></td>
             <td class="num">${fmt(m.max_context_length)}</td>
             <td class="num">${fmt(m.max_output_tokens)}</td>
             <td class="num">${fmtCurrency(m.input_price)}</td>

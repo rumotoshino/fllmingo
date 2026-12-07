@@ -35,6 +35,22 @@ def test_self_hosted_noble_fonts_present_and_declared():
     assert "body::after" not in css, "Fullscreen CRT scanline overlay must be removed"
 
 
+def test_typographic_role_uniformity():
+    """Enforce strict 3-role font assignment: Serif=headings, Sans=UI/forms, Mono=numbers/IDs."""
+    css = (STATIC / "style.css").read_text(encoding="utf-8")
+    # 1. All numerical readouts (.stat-value, .hud-score, td.num) must use --font-mono
+    for sel in (r"\.stat-value\s*\{[^}]*\}", r"\.hud-score\s*\{[^}]*\}", r"\.term-table td\.num\s*\{[^}]*\}"):
+        m = re.search(sel, css)
+        assert m and "var(--font-mono)" in m.group(0), f"Numeric selector {sel} must use --font-mono"
+    # 2. Form inputs & selects must share --font-ui (no mixed mono input vs sans dropdown)
+    m_in = re.search(r"\.term-input,\s*\.term-select,\s*\.login-input\s*\{[^}]*\}", css)
+    assert m_in and "var(--font-ui)" in m_in.group(0), "Form controls must uniformly use --font-ui"
+    # 3. Structural titles (.status-hero h1, .page-toolbar h2, .panel-title-serif) must use --font-serif
+    for sel in (r"\.status-hero h1\s*\{[^}]*\}", r"\.page-toolbar h2\s*\{[^}]*\}", r"\.panel-title-serif[^{]*\{[^}]*\}"):
+        m = re.search(sel, css)
+        assert m and "var(--font-serif)" in m.group(0), f"Title selector {sel} must use --font-serif"
+
+
 def test_anti_slop_zero_em_dashes_and_zero_banned_emojis():
     html_raw = (STATIC / "index.html").read_text(encoding="utf-8")
     js_raw = (STATIC / "app.js").read_text(encoding="utf-8")

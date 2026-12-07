@@ -245,8 +245,14 @@ body {
 }
 ::selection { background: var(--green-soft); color: var(--green); }
 a { color: var(--green); text-decoration: none; }
-button { cursor: pointer; font-family: inherit; }
-code, pre, .mono-key { font-family: var(--font-mono); }
+input, select, textarea, button {
+  font-family: inherit;
+}
+button { cursor: pointer; }
+code, pre, .mono-key {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 0; }
@@ -305,15 +311,17 @@ code, pre, .mono-key { font-family: var(--font-mono); }
 }
 .logo-divider {
   color: var(--muted);
-  font-family: var(--font-serif);
-  font-size: 16px;
+  font-family: var(--font-ui);
+  font-size: 13px;
 }
 .logo-version {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 14.5px;
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
   color: var(--green);
-  letter-spacing: 0.2px;
 }
 
 .system-status { display: flex; align-items: center; gap: 10px; }
@@ -324,23 +332,24 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   border-radius: var(--radius);
   background: transparent;
   border: 1px solid var(--border);
-  font-size: 11px;
-  letter-spacing: 0.6px;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
 }
 .rank-lvl {
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 700;
+  letter-spacing: 0.5px;
   color: var(--green);
 }
 .rank-sep { color: var(--muted); }
 .rank-title {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 14px;
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 11.5px;
   font-weight: 600;
   color: var(--white);
-  letter-spacing: 0.1px;
+  letter-spacing: 0.2px;
 }
 .uplink-pill {
   display: inline-flex; align-items: center; gap: 7px;
@@ -476,12 +485,12 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   margin-bottom: 9px;
 }
 .xp-rank-name {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 18px;
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 14px;
   font-weight: 600;
   color: var(--white);
-  line-height: 1.15;
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -548,11 +557,11 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   line-height: 1.15;
 }
 .page-toolbar p {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 16px;
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 13.5px;
   color: var(--muted-light);
-  margin-top: 2px;
+  margin-top: 3px;
 }
 
 /* ─── ARCHITECTURAL LEDGER PANELS (Hairline Rules, Zero SaaS Drop-Shadow Bloat) ─── */
@@ -574,7 +583,8 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   background: color-mix(in srgb, var(--bg-elevated) 38%, var(--bg-panel));
   flex-wrap: wrap;
 }
-.panel-title-serif {
+.panel-title-serif,
+.panel-header > span:first-child:not(.muted):not(.badge):not(.live-badge) {
   font-family: var(--font-serif);
   font-size: 19px;
   font-weight: 600;
@@ -583,9 +593,9 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   line-height: 1.2;
 }
 .panel-sub {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 14.5px;
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 12px;
   font-weight: 400;
 }
 .panel-pad { padding: 18px; }
@@ -621,11 +631,11 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   margin-bottom: 5px;
 }
 .status-hero p {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 17px;
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 13.5px;
   color: var(--muted-light);
-  line-height: 1.35;
+  line-height: 1.45;
 }
 .hero-hud {
   flex-shrink: 0;
@@ -649,12 +659,12 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   color: var(--muted);
 }
 .hud-score {
-  font-family: var(--font-serif);
-  font-size: 24px;
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 19px;
+  font-weight: 700;
   color: var(--green);
-  font-variant-numeric: lining-nums tabular-nums;
-  font-feature-settings: "lnum" 1, "tnum" 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.4px;
   line-height: 1;
 }
 .shield-pips {
@@ -719,14 +729,13 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   margin-bottom: 10px;
 }
 .stat-value {
-  font-family: var(--font-serif);
-  font-size: 32px;
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
   color: var(--white);
-  font-variant-numeric: lining-nums tabular-nums;
-  font-feature-settings: "lnum" 1, "tnum" 1;
-  line-height: 1.05;
-  letter-spacing: -0.2px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  letter-spacing: -0.5px;
 }
 .stat-value.red { color: var(--red); }
 .stat-value.amber { color: var(--amber); }
@@ -966,11 +975,17 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   border: 1px solid color-mix(in srgb, var(--border) 75%, var(--muted));
   border-radius: var(--radius);
   color: var(--white);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
   padding: 8px 11px;
   outline: none;
   transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.term-input.mono-key {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
 }
 [data-theme="light"] .term-input,
 [data-theme="light"] .term-select,
@@ -1132,10 +1147,10 @@ code, pre, .mono-key { font-family: var(--font-mono); }
 }
 .tier-header-actions { display: flex; align-items: center; gap: 6px; }
 .tier-name-editable {
-  font-family: var(--font-serif);
-  font-weight: 600;
-  font-size: 17px;
-  letter-spacing: 0.5px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 13px;
+  letter-spacing: 0.6px;
   color: var(--white);
   border-bottom: 1px dashed var(--muted);
   cursor: text;
@@ -1179,10 +1194,10 @@ code, pre, .mono-key { font-family: var(--font-mono); }
 }
 .drag-handle:hover { color: var(--green); }
 .priority {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 14px;
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 700;
   color: var(--green);
   min-width: 30px;
 }
@@ -1196,9 +1211,9 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   display: flex; align-items: center; gap: 8px;
 }
 .provider {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 14px;
+  font-family: var(--font-mono);
+  font-style: normal;
+  font-size: 12px;
   color: var(--muted-light);
 }
 .remove-btn {
@@ -1365,8 +1380,8 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   border: 1px solid var(--border);
 }
 .theme-name {
-  font-family: var(--font-serif);
-  font-size: 14px;
+  font-family: var(--font-ui);
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--white);
 }
@@ -1406,9 +1421,9 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   cursor: pointer;
 }
 .form-actions { display: flex; align-items: center; gap: 8px; padding-top: 4px; flex-wrap: wrap; }
-.status-msg { margin-top: 8px; font-family: var(--font-mono); font-size: 11.5px; min-height: 16px; }
+.status-msg { margin-top: 8px; font-family: var(--font-ui); font-size: 12px; min-height: 16px; }
 .field-hint { font-size: 11.5px; margin-top: 4px; }
-.card-desc { font-family: var(--font-serif); font-size: 15px; margin-bottom: 13px; line-height: 1.45; }
+.card-desc { font-family: var(--font-ui); font-size: 13px; margin-bottom: 13px; line-height: 1.5; }
 .budget-usage { margin-top: 10px; font-family: var(--font-mono); font-size: 11.5px; }
 .sys-mini-meta {
   display: flex; gap: 18px;
@@ -1573,11 +1588,11 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   line-height: 1.05;
 }
 .login-subtitle {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 15px;
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 13px;
   color: var(--muted-light);
-  margin-top: 2px;
+  margin-top: 3px;
 }
 .login-rule {
   height: 1px;
@@ -1618,9 +1633,9 @@ code, pre, .mono-key { font-family: var(--font-mono); }
   margin-top: 16px;
   padding-top: 12px;
   border-top: 1px solid var(--border-soft);
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-size: 13.5px;
+  font-family: var(--font-ui);
+  font-style: normal;
+  font-size: 12px;
   text-align: center;
 }
 
