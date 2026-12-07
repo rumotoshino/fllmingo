@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="theme-color" content="#0e0d0b">
-    <title>FLLMingo - Sovereign Routing Ledger</title>
+    <meta name="theme-color" content="#0c0d10">
+    <title>FLLMingo - AI Gateway &amp; Routing Console</title>
     <link rel="icon" type="image/svg+xml" href="/static/flamingo.svg">
     <script>
 (function() {
@@ -14,62 +14,56 @@
     } catch (_) {}
 })();
     </script>
-    <link rel="stylesheet" href="/static/style.css?v=10.0.0">
+    <link rel="stylesheet" href="/static/style.css?v=10.1.0">
 </head>
 <body>
 
-<!-- Architectural Fine-Line Vector Sprite Sheet (1.5px stroke) -->
+<!-- Clean Architectural Vector Sprite Sheet (1.65px stroke) -->
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
     <defs>
-        <symbol id="sprite-crest" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="9.5"></circle>
-            <circle cx="12" cy="12" r="6.8" stroke-dasharray="1.5 2.2"></circle>
-            <path d="M12 6.5L15.2 12L12 17.5L8.8 12Z"></path>
-            <circle cx="12" cy="12" r="1.2" fill="currentColor"></circle>
+        <symbol id="sprite-crest" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="4"></rect>
+            <path d="M8 12h2.5l1.5-4 2 8 1.5-4H17"></path>
         </symbol>
-        <symbol id="sprite-status" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="22 12 18 12 15 20 9 4 6 12 2 12"></polyline>
+        <symbol id="sprite-status" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="8" height="8" rx="1.5"></rect>
+            <rect x="13" y="3" width="8" height="5" rx="1.5"></rect>
+            <rect x="13" y="10" width="8" height="11" rx="1.5"></rect>
+            <rect x="3" y="13" width="8" height="8" rx="1.5"></rect>
         </symbol>
-        <symbol id="sprite-providers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="2" y="3.5" width="20" height="6.5" rx="1"></rect>
-            <rect x="2" y="14" width="20" height="6.5" rx="1"></rect>
-            <line x1="6" y1="6.75" x2="6.01" y2="6.75"></line>
-            <line x1="6" y1="17.25" x2="6.01" y2="17.25"></line>
-        </symbol>
-        <symbol id="sprite-tiers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <polygon points="12 2.5 2 7.5 12 12.5 22 7.5 12 2.5"></polygon>
-            <polyline points="2 16.5 12 21.5 22 16.5"></polyline>
-            <polyline points="2 12 12 17 22 12"></polyline>
-        </symbol>
-        <symbol id="sprite-catalog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
-            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
-            <rect x="14" y="14" width="7" height="7" rx="1"></rect>
-            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
-        </symbol>
-        <symbol id="sprite-logs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="8" y1="6" x2="21" y2="6"></line>
-            <line x1="8" y1="12" x2="21" y2="12"></line>
-            <line x1="8" y1="18" x2="21" y2="18"></line>
-            <line x1="3" y1="6" x2="3.01" y2="6"></line>
-            <line x1="3" y1="12" x2="3.01" y2="12"></line>
-            <line x1="3" y1="18" x2="3.01" y2="18"></line>
-        </symbol>
-        <symbol id="sprite-inspect" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="11" cy="11" r="7"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </symbol>
-        <symbol id="sprite-leaderboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="8.5" r="5.5"></circle>
-            <polyline points="8.5 13 7 21.5 12 18.8 17 21.5 15.5 13"></polyline>
-        </symbol>
-        <symbol id="sprite-config" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="sprite-logs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
             <polyline points="14 2 14 8 20 8"></polyline>
             <line x1="8" y1="13" x2="16" y2="13"></line>
             <line x1="8" y1="17" x2="13" y2="17"></line>
         </symbol>
-        <symbol id="sprite-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="sprite-leaderboard" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="20" x2="18" y2="10"></line>
+            <line x1="12" y1="20" x2="12" y2="4"></line>
+            <line x1="6" y1="20" x2="6" y2="14"></line>
+        </symbol>
+        <symbol id="sprite-providers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="7" rx="1.8"></rect>
+            <rect x="2" y="14" width="20" height="7" rx="1.8"></rect>
+            <circle cx="6" cy="6.5" r="1"></circle>
+            <circle cx="6" cy="17.5" r="1"></circle>
+        </symbol>
+        <symbol id="sprite-tiers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="6" r="2.5"></circle>
+            <circle cx="18" cy="6" r="2.5"></circle>
+            <circle cx="18" cy="18" r="2.5"></circle>
+            <path d="M8.5 6h7"></path>
+            <path d="M8 7.8C10.5 11 12 18 15.5 18"></path>
+        </symbol>
+        <symbol id="sprite-catalog" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+            <polyline points="2 17 12 22 22 17"></polyline>
+            <polyline points="2 12 12 17 22 12"></polyline>
+        </symbol>
+        <symbol id="sprite-playground" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="6 4 20 12 6 20 6 4"></polygon>
+        </symbol>
+        <symbol id="sprite-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <line x1="4" y1="21" x2="4" y2="14"></line>
             <line x1="4" y1="10" x2="4" y2="3"></line>
             <line x1="12" y1="21" x2="12" y2="12"></line>
@@ -80,36 +74,69 @@
             <line x1="9.5" y1="8" x2="14.5" y2="8"></line>
             <line x1="17.5" y1="16" x2="22.5" y2="16"></line>
         </symbol>
-        <symbol id="sprite-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="sprite-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+        </symbol>
+        <symbol id="sprite-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+        </symbol>
+        <symbol id="sprite-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="4"></circle>
             <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
         </symbol>
-        <symbol id="sprite-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="sprite-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
         </symbol>
-        <symbol id="sprite-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="sprite-power" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18.36 6.64a9 9 0 1 1-12.73 0"></path>
             <line x1="12" y1="2" x2="12" y2="12"></line>
         </symbol>
-        <symbol id="sprite-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="sprite-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <line x1="3" y1="7" x2="21" y2="7"></line>
             <line x1="3" y1="12" x2="21" y2="12"></line>
             <line x1="3" y1="17" x2="21" y2="17"></line>
         </symbol>
-        <symbol id="sprite-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="sprite-collapse" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+            <line x1="9" y1="3" x2="9" y2="21"></line>
+        </symbol>
+        <symbol id="sprite-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
             <circle cx="12" cy="12" r="3"></circle>
         </symbol>
-        <symbol id="sprite-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="sprite-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path>
             <line x1="1" y1="1" x2="23" y2="23"></line>
         </symbol>
-        <symbol id="sprite-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 21.5s7.5-3.8 7.5-9.5V5.2L12 2.5 4.5 5.2V12c0 5.7 7.5 9.5 7.5 9.5z"></path>
-        </symbol>
-        <symbol id="sprite-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <symbol id="sprite-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>
             <line x1="6" y1="6" x2="18" y2="18"></line>
+        </symbol>
+        <symbol id="sprite-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"></polyline>
+            <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+        </symbol>
+        <symbol id="sprite-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"></path>
+        </symbol>
+        <symbol id="sprite-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+        </symbol>
+        <symbol id="sprite-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+            <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+        </symbol>
+        <symbol id="sprite-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="16 18 22 12 16 6"></polyline>
+            <polyline points="8 6 2 12 8 18"></polyline>
+        </symbol>
+        <symbol id="sprite-chevron-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="18 15 12 9 6 15"></polyline>
+        </symbol>
+        <symbol id="sprite-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"></polyline>
         </symbol>
     </defs>
 </svg>
@@ -120,28 +147,30 @@
     <div class="boot-text" id="bootText"></div>
 </div>
 
-<!-- First-Time Password Change -->
+<!-- First-Time Password Setup -->
 <div class="login-overlay" id="firstRunOverlay" style="display:none">
     <div class="login-box">
-        <div class="login-header">
-            <svg class="crest-mark"><use href="#sprite-crest"></use></svg>
-            <span class="login-title">Charter Initialization</span>
+        <div class="login-brand">
+            <svg class="login-crest"><use href="#sprite-crest"></use></svg>
+            <div>
+                <div class="login-title">Initialize Gateway</div>
+                <div class="login-subtitle">Default token detected. Set your operator password.</div>
+            </div>
         </div>
-        <div class="login-subtitle muted">Default credential detected. Establish your private operator key.</div>
         <div class="login-form">
             <div class="secret-input-wrap">
-                <input type="password" id="firstRunNew" class="login-input" placeholder="New passphrase (min 6 chars)" autocomplete="new-password" spellcheck="false">
+                <input type="password" id="firstRunNew" class="login-input" placeholder="New password (min 6 chars)" autocomplete="new-password" spellcheck="false">
                 <button type="button" class="pw-toggle" onclick="toggleSecretInput('firstRunNew', this)" aria-label="Show password">
                     <svg class="icon"><use href="#sprite-eye"></use></svg>
                 </button>
             </div>
             <div class="secret-input-wrap">
-                <input type="password" id="firstRunConfirm" class="login-input" placeholder="Confirm passphrase" autocomplete="new-password" spellcheck="false">
+                <input type="password" id="firstRunConfirm" class="login-input" placeholder="Confirm password" autocomplete="new-password" spellcheck="false">
                 <button type="button" class="pw-toggle" onclick="toggleSecretInput('firstRunConfirm', this)" aria-label="Show password">
                     <svg class="icon"><use href="#sprite-eye"></use></svg>
                 </button>
             </div>
-            <button class="login-btn" onclick="handleFirstRun()">Seal Credential</button>
+            <button class="login-btn" onclick="handleFirstRun()">Save Password</button>
             <div class="login-error" id="firstRunError"></div>
         </div>
     </div>
@@ -154,119 +183,132 @@
             <svg class="login-crest"><use href="#sprite-crest"></use></svg>
             <div>
                 <div class="login-title">FLLMingo</div>
-                <div class="login-subtitle">Sovereign LLM Routing Conservatory</div>
+                <div class="login-subtitle">Unified Multi-Provider AI Gateway</div>
             </div>
         </div>
         <div class="login-rule"></div>
         <div class="login-form" id="loginForm">
-            <label class="login-field-label" for="loginToken">Operator Access Key</label>
+            <label class="login-field-label" for="loginToken">Dashboard Access Token</label>
             <div class="secret-input-wrap">
-                <input type="password" id="loginToken" class="login-input" placeholder="Enter private token" autocomplete="current-password" spellcheck="false">
+                <input type="password" id="loginToken" class="login-input" placeholder="Enter operator token" autocomplete="current-password" spellcheck="false">
                 <button type="button" class="pw-toggle" onclick="toggleSecretInput('loginToken', this)" aria-label="Show token">
                     <svg class="icon"><use href="#sprite-eye"></use></svg>
                 </button>
             </div>
             <label class="login-remember">
                 <input type="checkbox" id="loginRemember">
-                <span>Retain seal on this workstation</span>
+                <span>Keep me signed in on this workstation</span>
             </label>
-            <button class="login-btn" onclick="handleLogin()">Enter Conservatory</button>
+            <button class="login-btn" onclick="handleLogin()">Sign In to Console</button>
             <div class="login-error" id="loginError"></div>
         </div>
-        <div class="login-footer muted">Private local gateway dispatch ledger</div>
+        <div class="login-footer muted">OpenAI, Anthropic &amp; Responses API compatible router</div>
     </div>
 </div>
 
 <div id="app" style="display:none">
 
-<!-- Sticky Architectural Masthead Bar -->
+<!-- Sticky Global Header Bar -->
 <header class="topbar">
     <div class="topbar-left">
-        <button class="icon-btn sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" title="Index" aria-label="Toggle navigation">
+        <button class="icon-btn sidebar-toggle" id="sidebarToggle" onclick="toggleSidebar()" title="Navigation" aria-label="Toggle navigation">
             <svg class="icon"><use href="#sprite-menu"></use></svg>
+        </button>
+        <button class="icon-btn rail-collapse-btn" id="railCollapseBtn" onclick="toggleRailCollapse()" title="Toggle compact sidebar" aria-label="Collapse sidebar">
+            <svg class="icon"><use href="#sprite-collapse"></use></svg>
         </button>
         <div class="logo">
             <svg class="logo-crest"><use href="#sprite-crest"></use></svg>
             <span class="logo-text">FLLMingo</span>
-            <span class="logo-divider" aria-hidden="true">/</span>
-            <span class="logo-version" id="logoVersion">Laureate</span>
+            <span class="logo-version" id="logoVersion">v10</span>
         </div>
+        <button type="button" class="endpoint-copy-pill" id="endpointCopyBtn" onclick="copyBaseEndpoint()" title="Click to copy OpenAI-compatible base URL">
+            <span class="endpoint-label">API</span>
+            <code id="endpointBaseText">/v1</code>
+            <svg class="icon-xs"><use href="#sprite-copy"></use></svg>
+        </button>
     </div>
+
+    <div class="topbar-center">
+        <button type="button" class="cmdk-trigger" onclick="openCommandPalette()" aria-label="Open command palette">
+            <svg class="icon-sm"><use href="#sprite-search"></use></svg>
+            <span>Jump to page, provider, or action...</span>
+            <kbd>Ctrl K</kbd>
+        </button>
+    </div>
+
     <div class="system-status" id="sysStatus">
-        <div class="hud-rank-pill" id="topbarRankPill" title="Conservatory Standing">
+        <div class="hud-rank-pill" id="topbarRankPill" title="Gateway Throughput Tier">
             <span class="rank-lvl" id="topbarLevel">ORD. I</span>
-            <span class="rank-sep" aria-hidden="true">/</span>
             <span class="rank-title" id="topbarRankTitle">Fellow</span>
         </div>
         <div class="uplink-pill">
             <span class="status-dot" id="statusDot"></span>
             <span id="statusText">CONNECTING</span>
         </div>
-        <button class="icon-btn theme-toggle" id="themeToggle" onclick="toggleTheme()" title="Switch folio palette" aria-label="Switch theme">
+        <button class="icon-btn theme-toggle" id="themeToggle" onclick="toggleTheme()" title="Switch theme" aria-label="Switch theme">
             <svg class="icon"><use id="themeToggleIcon" href="#sprite-moon"></use></svg>
         </button>
-        <button class="icon-btn" onclick="logout()" title="Withdraw session" aria-label="Sign out">
+        <button class="icon-btn" onclick="logout()" title="Sign out" aria-label="Sign out">
             <svg class="icon"><use href="#sprite-power"></use></svg>
         </button>
     </div>
 </header>
 
 <!-- App Shell -->
-<div class="app-shell">
+<div class="app-shell" id="appShell">
 
     <!-- Mobile Backdrop -->
     <div class="sidebar-backdrop" id="sidebarBackdrop" onclick="toggleSidebar()"></div>
 
-    <!-- Left Archival Index Sidebar -->
+    <!-- Collapsible Left Navigation Rail -->
     <aside class="sidebar" id="sidebar">
         <nav class="sidebar-nav" id="navTabs">
             <div class="sidebar-group">
-                <div class="sidebar-group-label">Routing</div>
-                <button class="nav-tab sidebar-item active" data-page="status">
+                <div class="sidebar-group-label">Observability</div>
+                <button class="nav-tab sidebar-item active" data-page="status" title="Overview">
                     <svg class="sidebar-icon"><use href="#sprite-status"></use></svg>
                     <span class="sidebar-label">Overview</span>
                 </button>
-                <button class="nav-tab sidebar-item" data-page="providers">
+                <button class="nav-tab sidebar-item" data-page="logs" title="Request Logs">
+                    <svg class="sidebar-icon"><use href="#sprite-logs"></use></svg>
+                    <span class="sidebar-label">Request Logs</span>
+                </button>
+                <button class="nav-tab sidebar-item" data-page="leaderboard" title="Model Analytics">
+                    <svg class="sidebar-icon"><use href="#sprite-leaderboard"></use></svg>
+                    <span class="sidebar-label">Analytics</span>
+                </button>
+            </div>
+            <div class="sidebar-group">
+                <div class="sidebar-group-label">Routing</div>
+                <button class="nav-tab sidebar-item" data-page="providers" title="Providers">
                     <svg class="sidebar-icon"><use href="#sprite-providers"></use></svg>
                     <span class="sidebar-label">Providers</span>
                 </button>
-                <button class="nav-tab sidebar-item" data-page="tiers">
+                <button class="nav-tab sidebar-item" data-page="tiers" title="Combos &amp; Aliases">
                     <svg class="sidebar-icon"><use href="#sprite-tiers"></use></svg>
-                    <span class="sidebar-label">Tiers &amp; Aliases</span>
+                    <span class="sidebar-label">Combos &amp; Aliases</span>
                 </button>
-                <button class="nav-tab sidebar-item" data-page="catalog">
+                <button class="nav-tab sidebar-item" data-page="catalog" title="Model Catalog">
                     <svg class="sidebar-icon"><use href="#sprite-catalog"></use></svg>
                     <span class="sidebar-label">Model Catalog</span>
                 </button>
             </div>
             <div class="sidebar-group">
-                <div class="sidebar-group-label">Telemetry &amp; Policy</div>
-                <button class="nav-tab sidebar-item" data-page="logs">
-                    <svg class="sidebar-icon"><use href="#sprite-logs"></use></svg>
-                    <span class="sidebar-label">Request Log</span>
+                <div class="sidebar-group-label">Studio &amp; System</div>
+                <button class="nav-tab sidebar-item" data-page="playground" title="Model Playground">
+                    <svg class="sidebar-icon"><use href="#sprite-playground"></use></svg>
+                    <span class="sidebar-label">Playground</span>
                 </button>
-                <button class="nav-tab sidebar-item" data-page="inspect">
-                    <svg class="sidebar-icon"><use href="#sprite-inspect"></use></svg>
-                    <span class="sidebar-label">Inspector</span>
-                </button>
-                <button class="nav-tab sidebar-item" data-page="leaderboard">
-                    <svg class="sidebar-icon"><use href="#sprite-leaderboard"></use></svg>
-                    <span class="sidebar-label">Laureate Roll</span>
-                </button>
-                <button class="nav-tab sidebar-item" data-page="config">
-                    <svg class="sidebar-icon"><use href="#sprite-config"></use></svg>
-                    <span class="sidebar-label">Charter YAML</span>
-                </button>
-                <button class="nav-tab sidebar-item" data-page="settings">
+                <button class="nav-tab sidebar-item" data-page="settings" title="Settings">
                     <svg class="sidebar-icon"><use href="#sprite-settings"></use></svg>
                     <span class="sidebar-label">Settings</span>
                 </button>
             </div>
         </nav>
 
-        <!-- Noble Order & Merit Seal Footer -->
+        <!-- Gateway Standing Card -->
         <div class="sidebar-xp-card" id="sidebarRankCard">
-            <div class="xp-card-eyebrow">Academy Standing</div>
             <div class="xp-card-top">
                 <span class="xp-rank-name" id="routerRankTitle">Fellow</span>
                 <span class="xp-lvl-badge" id="sidebarLevel">ORD. I</span>
@@ -275,78 +317,121 @@
                 <div class="xp-fill" id="routerXpFill" style="width:0%"></div>
             </div>
             <div class="xp-meta">
-                <span id="routerXpLabel">0 Merit</span>
-                <span id="routerNextXpLabel">Threshold 500</span>
+                <span id="routerXpLabel">0 XP</span>
+                <span id="routerNextXpLabel">Next 500</span>
             </div>
         </div>
     </aside>
 
-    <!-- Main Folio Workspace -->
+    <!-- Main Workspace -->
     <main class="content">
 
-        <!-- STATUS PAGE -->
+        <!-- ═══════════════════════════════════════════════════════
+             1. OVERVIEW (OmniRoute Analytics, SVG Charts & Topology)
+             ═══════════════════════════════════════════════════════ -->
         <section class="page active" id="page-status">
-            <div class="status-hero">
-                <div class="hero-copy">
-                    <h1>Sovereign Routing Ledger</h1>
-                    <p>Live upstream concord, hierarchical failover governance, and daily token expenditure.</p>
+            <div class="workspace-head">
+                <div>
+                    <h1>Gateway Overview</h1>
+                    <p class="muted">True inference accounting, time-series throughput, and active combo topology.</p>
                 </div>
-                <div class="hero-hud">
-                    <div class="hud-shield-head">
-                        <span class="hud-label">Charter Concord</span>
-                        <b class="hud-score" id="shieldScore">100.0%</b>
+                <div class="segmented-bar" id="overviewPeriodBar" role="tablist" aria-label="Overview time range">
+                    <button type="button" class="seg-btn" data-period="today" onclick="setOverviewPeriod('today')">Today</button>
+                    <button type="button" class="seg-btn active" data-period="24h" onclick="setOverviewPeriod('24h')">24H</button>
+                    <button type="button" class="seg-btn" data-period="7d" onclick="setOverviewPeriod('7d')">7D</button>
+                    <button type="button" class="seg-btn" data-period="30d" onclick="setOverviewPeriod('30d')">30D</button>
+                    <button type="button" class="seg-btn" data-period="all" onclick="setOverviewPeriod('all')">All</button>
+                </div>
+            </div>
+
+            <!-- 4 High-Signal KPI Cards with Secondary Breakdowns -->
+            <div class="kpi-strip">
+                <div class="kpi-card">
+                    <div class="kpi-top">
+                        <span class="stat-label">Inference Requests</span>
+                        <span class="kpi-pill" id="kpiSuccessBadge">100% OK</span>
                     </div>
-                    <div class="shield-pips" id="heroHearts" title="Upstream Concord Seal">
+                    <div class="stat-value" id="statRequests">--</div>
+                    <div class="kpi-sub muted" id="kpiRequestsSub">0 errors · 0 retried</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-top">
+                        <span class="stat-label">Token Throughput</span>
+                        <span class="kpi-pill subtle" id="kpiEstBadge">exact</span>
+                    </div>
+                    <div class="stat-value" id="statTokens">--</div>
+                    <div class="kpi-sub muted">
+                        <span id="usagePrompt">0</span> in · <span id="usageCompletion">0</span> out
+                        <span id="usageTokens" style="display:none">0</span>
+                    </div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-top">
+                        <span class="stat-label">API-Equiv Spend</span>
+                        <span class="kpi-pill subtle" id="shieldScore">100%</span>
+                    </div>
+                    <div class="stat-value" id="statCost">--</div>
+                    <div class="kpi-sub muted" id="kpiCostSub">3-tier tariff valuation</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-top">
+                        <span class="stat-label">Avg Latency &amp; Health</span>
+                        <span class="kpi-pill subtle" id="hudHealthyCount">0/0 up</span>
+                    </div>
+                    <div class="stat-value" id="statLatency">--</div>
+                    <div class="kpi-sub muted">
+                        Fault rate <span id="statErrors">0%</span> · Streak <span id="hudStreak">0</span>
+                    </div>
+                    <div class="shield-pips" id="heroHearts" style="margin-top:8px">
                         <span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span>
                     </div>
-                    <div class="hud-meta-row">
-                        <span>Unbroken Run <b id="hudStreak">0</b></span>
-                        <span>Active Houses <b id="hudHealthyCount">0/0</b></span>
+                </div>
+            </div>
+
+            <!-- Interactive Vector Time-Series Chart -->
+            <div class="panel chart-panel">
+                <div class="panel-header">
+                    <div>
+                        <span class="panel-title-serif">Traffic &amp; Token Telemetry</span>
+                        <span class="muted panel-sub" id="chartGranularitySub">Hourly buckets</span>
+                    </div>
+                    <div class="segmented-bar compact" id="chartModeBar">
+                        <button type="button" class="seg-btn active" data-cmode="tokens" onclick="setChartMode('tokens')">Tokens</button>
+                        <button type="button" class="seg-btn" data-cmode="requests" onclick="setChartMode('requests')">Requests</button>
+                        <button type="button" class="seg-btn" data-cmode="cost" onclick="setChartMode('cost')">Spend ($)</button>
                     </div>
                 </div>
+                <div class="chart-stage" id="timeseriesStage">
+                    <div class="chart-empty muted">Loading time-series telemetry...</div>
+                </div>
+                <div class="chart-tooltip" id="chartTooltip" style="display:none"></div>
             </div>
 
-            <!-- Architectural Ruled Ledger Strip (No floating SaaS cards) -->
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-label">Requests Today</div>
-                    <div class="stat-value" id="statRequests">--</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-label">Daily Spend</div>
-                    <div class="stat-value" id="statCost">--</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-label">Fault Rate</div>
-                    <div class="stat-value" id="statErrors">--</div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-label">Token Volume</div>
-                    <div class="stat-value" id="statTokens">--</div>
-                </div>
-            </div>
-
-            <!-- Control Split: Upstream Concord | Live Dispatch Wire -->
+            <!-- Topology & Live Feed Split -->
             <div class="status-layout">
                 <div class="panel">
                     <div class="panel-header">
-                        <span class="panel-title-serif">Upstream Concord</span>
-                        <span class="muted panel-sub" id="healthSummaryTag">Surveying upstreams</span>
+                        <div>
+                            <span class="panel-title-serif">Upstream Gateways</span>
+                            <span class="muted panel-sub" id="healthSummaryTag">True inference counts</span>
+                        </div>
+                        <button type="button" class="term-btn-sm" onclick="switchPage('providers')">Manage Providers</button>
                     </div>
                     <div class="table-wrap">
                         <table class="term-table" id="healthTable">
                             <thead>
                                 <tr>
-                                    <th>House / Gateway</th>
-                                    <th>Standing</th>
-                                    <th class="num">Dispatches</th>
+                                    <th>Provider</th>
+                                    <th>Circuit</th>
+                                    <th class="num">Requests</th>
                                     <th class="num">Faults</th>
-                                    <th class="num">Fidelity</th>
-                                    <th class="num">Last Fault</th>
+                                    <th class="num">Tokens</th>
+                                    <th class="num">Avg Latency</th>
+                                    <th class="num">Reliability</th>
                                 </tr>
                             </thead>
                             <tbody id="healthBody">
-                                <tr><td colspan="6" class="muted">Consulting upstream telemetry...</td></tr>
+                                <tr><td colspan="7" class="muted">Loading provider telemetry...</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -354,51 +439,126 @@
 
                 <div class="panel live-panel">
                     <div class="panel-header">
-                        <span class="panel-title-serif">Dispatch Wire</span>
-                        <span class="live-badge" id="liveBadge">Attentive</span>
+                        <span class="panel-title-serif">Live Traffic Stream</span>
+                        <span class="live-badge" id="liveBadge">LIVE</span>
                     </div>
                     <div class="log-stream" id="liveStream">
-                        <div class="log-line muted">Awaiting routed dispatches...</div>
+                        <div class="log-line muted">Awaiting routed requests...</div>
                     </div>
                 </div>
             </div>
 
-            <!-- Archival Token Accounting -->
+            <!-- Active Routing Combos Strip -->
             <div class="panel">
                 <div class="panel-header">
-                    <span class="panel-title-serif">Token Accounting</span>
-                    <select class="term-select compact-select" onchange="setUsagePeriod(this.value)" aria-label="Accounting window">
-                        <option value="today">Current Day</option>
-                        <option value="7d" selected>Seven Days</option>
-                        <option value="30d">Thirty Days</option>
-                        <option value="all">Complete Annals</option>
-                    </select>
+                    <span class="panel-title-serif">Active Routing Combos</span>
+                    <button type="button" class="term-btn-sm" onclick="switchPage('tiers')">Edit Combos</button>
                 </div>
-                <div class="stats-grid compact-stats ledger-inset-band">
-                    <div class="stat-card inset-card">
-                        <div class="stat-label">Aggregate Tokens</div>
-                        <div class="stat-value" id="usageTokens">--</div>
-                    </div>
-                    <div class="stat-card inset-card">
-                        <div class="stat-label">Prompt Inflow</div>
-                        <div class="stat-value" id="usagePrompt">--</div>
-                    </div>
-                    <div class="stat-card inset-card">
-                        <div class="stat-label">Completion Outflow</div>
-                        <div class="stat-value" id="usageCompletion">--</div>
-                    </div>
+                <div class="combos-overview-grid" id="combosOverviewGrid">
+                    <div class="muted panel-pad">Loading routing combos...</div>
                 </div>
             </div>
         </section>
 
-        <!-- PROVIDERS PAGE -->
-        <section class="page" id="page-providers">
-            <div class="page-toolbar">
+        <!-- ═══════════════════════════════════════════════════════
+             2. REQUEST LOGS 2.0 (Filterable Explorer + Trace Drawer)
+             ═══════════════════════════════════════════════════════ -->
+        <section class="page" id="page-logs">
+            <div class="workspace-head">
                 <div>
-                    <h2>Chartered Upstreams</h2>
-                    <p class="muted">Registered inference gateways, circuit integrity, and retry allowances.</p>
+                    <h1>Request Explorer</h1>
+                    <p class="muted">Filterable inference audit log. Click any row to inspect full messages, tokens, and fallback trace.</p>
                 </div>
-                <button class="term-btn" onclick="showAddProvider()">Enlist Upstream</button>
+                <div class="header-controls">
+                    <button class="term-btn-sm" type="button" onclick="loadLogs()">
+                        <svg class="icon-xs"><use href="#sprite-refresh"></use></svg>
+                        Refresh
+                    </button>
+                </div>
+            </div>
+
+            <div class="panel">
+                <!-- Filter & Search Bar -->
+                <div class="explorer-toolbar">
+                    <div class="search-box">
+                        <svg class="icon-sm muted"><use href="#sprite-search"></use></svg>
+                        <input type="text" id="logsSearch" class="term-input" placeholder="Search model, provider, request ID, or error..." oninput="debouncedLoadLogs()">
+                    </div>
+                    <div class="segmented-bar compact" id="logsStatusBar">
+                        <button type="button" class="seg-btn active" data-sclass="" onclick="setLogsStatusFilter('')">All</button>
+                        <button type="button" class="seg-btn" data-sclass="2xx" onclick="setLogsStatusFilter('2xx')">2xx OK</button>
+                        <button type="button" class="seg-btn" data-sclass="4xx" onclick="setLogsStatusFilter('4xx')">4xx</button>
+                        <button type="button" class="seg-btn" data-sclass="5xx" onclick="setLogsStatusFilter('5xx')">5xx</button>
+                        <button type="button" class="seg-btn" data-sclass="retried" onclick="setLogsStatusFilter('retried')">Retried</button>
+                    </div>
+                    <select id="logsProviderFilter" class="term-select compact-select" onchange="resetAndLoadLogs()" aria-label="Filter by provider">
+                        <option value="">All Providers</option>
+                    </select>
+                    <select id="logsPeriodFilter" class="term-select compact-select" onchange="resetAndLoadLogs()" aria-label="Time window">
+                        <option value="24h">Last 24 Hours</option>
+                        <option value="7d" selected>Last 7 Days</option>
+                        <option value="30d">Last 30 Days</option>
+                        <option value="all">All Time</option>
+                    </select>
+                    <select id="logsPageSize" class="term-select compact-select" onchange="resetAndLoadLogs()" aria-label="Rows per page">
+                        <option value="25">25 / page</option>
+                        <option value="50" selected>50 / page</option>
+                        <option value="100">100 / page</option>
+                    </select>
+                </div>
+
+                <!-- Summary Ribbon -->
+                <div class="explorer-summary" id="logsSummaryRibbon">
+                    <span>Matching: <b id="logsSumTotal">--</b></span>
+                    <span>Tokens: <b id="logsSumTokens">--</b></span>
+                    <span>Equiv Spend: <b id="logsSumCost">--</b></span>
+                    <span>Avg Latency: <b id="logsSumLatency">--</b></span>
+                </div>
+
+                <!-- Dense Explorer Table -->
+                <div class="table-wrap">
+                    <table class="term-table" id="logsTable">
+                        <thead>
+                            <tr>
+                                <th>ID</th>
+                                <th>Time</th>
+                                <th>Route (Target &rarr; Upstream)</th>
+                                <th>Status</th>
+                                <th class="num">Tokens (In / Out)</th>
+                                <th class="num">Spend</th>
+                                <th class="num">TTFT / Total</th>
+                                <th>Flags</th>
+                            </tr>
+                        </thead>
+                        <tbody id="logsBody">
+                            <tr><td colspan="8" class="muted">Loading request explorer...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <!-- Pagination Bar -->
+                <div class="catalog-pagination" id="logsPagination">
+                    <button class="term-btn-sm" type="button" id="logsPrevBtn" onclick="logsPrevPage()">Previous</button>
+                    <span class="muted" id="logsPageInfo">Page 1 of 1</span>
+                    <button class="term-btn-sm" type="button" id="logsNextBtn" onclick="logsNextPage()">Next</button>
+                </div>
+            </div>
+        </section>
+
+        <!-- ═══════════════════════════════════════════════════════
+             3. PROVIDERS (Live Connectivity Test & Real Counts)
+             ═══════════════════════════════════════════════════════ -->
+        <section class="page" id="page-providers">
+            <div class="workspace-head">
+                <div>
+                    <h1>Upstream Providers</h1>
+                    <p class="muted">Manage API gateways, test live `/models` latency, and monitor circuit health.</p>
+                </div>
+                <div class="header-controls">
+                    <input type="text" id="providerSearchInput" class="term-input" placeholder="Filter providers..." oninput="filterProviderCards()" style="width:200px">
+                    <button class="term-btn-sm" type="button" onclick="testAllProviders()">Test All</button>
+                    <button class="term-btn" type="button" onclick="showAddProvider()">+ Add Provider</button>
+                </div>
             </div>
             <div id="providersList" class="providers-grid"></div>
 
@@ -406,22 +566,22 @@
             <div class="modal-overlay" id="providerModal" style="display:none">
                 <div class="modal-panel">
                     <div class="panel-header">
-                        <span class="panel-title-serif" id="providerModalTitle">Enlist Upstream</span>
+                        <span class="panel-title-serif" id="providerModalTitle">Add Provider</span>
                         <button class="icon-btn sm" onclick="closeProviderModal()" aria-label="Close">
                             <svg class="icon-sm"><use href="#sprite-close"></use></svg>
                         </button>
                     </div>
                     <div class="modal-body">
                         <div class="form-row">
-                            <label for="provName">Gateway Identifier</label>
+                            <label for="provName">Provider Slug</label>
                             <input type="text" id="provName" class="term-input full" placeholder="e.g. openrouter">
                         </div>
                         <div class="form-row">
-                            <label for="provEndpoint">Endpoint Base URI</label>
-                            <input type="text" id="provEndpoint" class="term-input full" placeholder="https://api.example.com/v1">
+                            <label for="provEndpoint">Endpoint Base URL</label>
+                            <input type="text" id="provEndpoint" class="term-input full" placeholder="https://openrouter.ai/api/v1">
                         </div>
                         <div class="form-row">
-                            <label for="provKey">Private API Credential (sealed in .env)</label>
+                            <label for="provKey">API Key (sealed in .env)</label>
                             <div class="secret-input-wrap">
                                 <input type="password" id="provKey" class="term-input full" placeholder="sk-...">
                                 <button type="button" class="pw-toggle" onclick="toggleSecretInput('provKey', this)" aria-label="Show key">
@@ -431,7 +591,7 @@
                         </div>
                         <div class="form-row-inline">
                             <div>
-                                <label for="provType">Protocol</label>
+                                <label for="provType">Wire Protocol</label>
                                 <select id="provType" class="term-select">
                                     <option value="openai">openai</option>
                                     <option value="anthropic">anthropic</option>
@@ -447,50 +607,65 @@
                             </div>
                         </div>
                         <div class="form-actions">
-                            <button class="term-btn" id="providerSaveBtn" onclick="saveProvider()">Record Upstream</button>
-                            <button class="term-btn muted-btn" onclick="closeProviderModal()">Dismiss</button>
+                            <button class="term-btn" id="providerSaveBtn" onclick="saveProvider()">Save Provider</button>
+                            <button class="term-btn muted-btn" onclick="closeProviderModal()">Cancel</button>
                         </div>
                     </div>
                 </div>
             </div>
         </section>
 
-        <!-- TIERS PAGE -->
+        <!-- ═══════════════════════════════════════════════════════
+             4. COMBOS & ALIASES (OmniRoute Strategy Combos + Aliases)
+             ═══════════════════════════════════════════════════════ -->
         <section class="page" id="page-tiers">
-            <div class="panel">
-                <div class="panel-header">
-                    <span class="panel-title-serif">Public Model Aliases</span>
-                    <button class="term-btn-sm btn-gold-outline" onclick="showCreateAlias()">+ New Alias</button>
+            <div class="workspace-head">
+                <div>
+                    <h1>Combos &amp; Model Aliases</h1>
+                    <p class="muted">Chain multi-provider model combos with smart routing strategies or pin direct aliases.</p>
                 </div>
-                <div class="panel-note muted">
-                    Aliases publish as first-class entries in <code>/v1/models</code> and route directly to a designated upstream + model.
-                </div>
-                <div class="table-wrap">
-                    <table class="term-table">
-                        <thead>
-                            <tr>
-                                <th>Public Signet</th>
-                                <th>Target (upstream/model)</th>
-                                <th class="num">Retries</th>
-                                <th>Title</th>
-                                <th>Annotation</th>
-                                <th class="num">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="aliasesBody">
-                            <tr><td colspan="6" class="muted">Consulting alias register...</td></tr>
-                        </tbody>
-                    </table>
+                <div class="header-controls">
+                    <button class="term-btn-sm btn-gold-outline" onclick="showCreateAlias()">+ New Direct Alias</button>
+                    <button class="term-btn" onclick="showAddTierModal()">+ New Combo</button>
                 </div>
             </div>
 
             <div class="panel">
                 <div class="panel-header">
-                    <span class="panel-title-serif">Succession Tiers (drag handle to arrange precedence)</span>
-                    <button class="term-btn-sm btn-gold-outline" onclick="showAddTierModal()">+ New Tier</button>
+                    <div>
+                        <span class="panel-title-serif">Model Routing Combos</span>
+                        <span class="muted panel-sub">Drag `::` handle to reorder fallback priority or switch combo strategy</span>
+                    </div>
                 </div>
                 <div id="tiersContainer" class="tiers-wrap">
-                    <div class="muted panel-pad">Consulting succession tiers...</div>
+                    <div class="muted panel-pad">Loading routing combos...</div>
+                </div>
+            </div>
+
+            <div class="panel">
+                <div class="panel-header">
+                    <div>
+                        <span class="panel-title-serif">Direct Model Aliases</span>
+                        <span class="muted panel-sub">Published in <code>/v1/models</code> and pinned to a single provider + model</span>
+                    </div>
+                    <button class="term-btn-sm btn-gold-outline" onclick="showCreateAlias()">+ New Alias</button>
+                </div>
+                <div class="table-wrap">
+                    <table class="term-table">
+                        <thead>
+                            <tr>
+                                <th>Public Alias</th>
+                                <th>Target (provider/model)</th>
+                                <th class="num">Retries</th>
+                                <th>Display Name</th>
+                                <th>Description</th>
+                                <th class="num">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="aliasesBody">
+                            <tr><td colspan="6" class="muted">Loading aliases...</td></tr>
+                        </tbody>
+                    </table>
                 </div>
             </div>
 
@@ -498,75 +673,85 @@
             <div class="modal-overlay" id="addModelModal" style="display:none">
                 <div class="modal-box">
                     <div class="panel-header">
-                        <span class="panel-title-serif">Assign Model to <span id="addModelTierName"></span></span>
+                        <span class="panel-title-serif">Add Model to <span id="addModelTierName"></span></span>
                         <button class="icon-btn sm" onclick="closeModal('addModelModal')" aria-label="Close">
                             <svg class="icon-sm"><use href="#sprite-close"></use></svg>
                         </button>
                     </div>
                     <div class="modal-body">
                         <div class="form-row">
-                            <label for="addModelProvider">Upstream</label>
+                            <label for="addModelProvider">Provider</label>
                             <select id="addModelProvider" class="term-select" onchange="filterModelsByProvider()">
-                                <option value="">Select upstream</option>
+                                <option value="">Select provider</option>
                             </select>
                         </div>
                         <div class="form-row">
-                            <label for="addModelSelect">Registered Model</label>
+                            <label for="addModelSelect">Catalog Model</label>
                             <select id="addModelSelect" class="term-select">
-                                <option value="">Select upstream first</option>
+                                <option value="">Select provider first</option>
                             </select>
                         </div>
                         <div class="form-row">
-                            <label for="addModelCustom">Or Custom Model Identifier</label>
+                            <label for="addModelCustom">Or Custom Model ID</label>
                             <input id="addModelCustom" class="term-input full" placeholder="e.g. custom/model-name">
                         </div>
                         <div class="form-actions">
-                            <button class="term-btn full" onclick="addModelToTier()">Assign to Tier</button>
+                            <button class="term-btn full" onclick="addModelToTier()">Add to Combo</button>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- New tier modal -->
+            <!-- New Combo Modal -->
             <div class="modal-overlay" id="addTierModal" style="display:none">
                 <div class="modal-box">
                     <div class="panel-header">
-                        <span class="panel-title-serif">Establish Succession Tier</span>
+                        <span class="panel-title-serif">Create Routing Combo</span>
                         <button class="icon-btn sm" onclick="closeModal('addTierModal')" aria-label="Close">
                             <svg class="icon-sm"><use href="#sprite-close"></use></svg>
                         </button>
                     </div>
                     <div class="modal-body">
                         <div class="form-row">
-                            <label for="newTierName">Tier Designation</label>
-                            <input type="text" id="newTierName" class="term-input full" placeholder="e.g. sovereign">
+                            <label for="newTierName">Combo Name (client model string)</label>
+                            <input type="text" id="newTierName" class="term-input full" placeholder="e.g. coding-pro">
+                        </div>
+                        <div class="form-row">
+                            <label for="newTierStrategy">Routing Strategy</label>
+                            <select id="newTierStrategy" class="term-select full">
+                                <option value="fallback">Fallback Priority (top-down failover)</option>
+                                <option value="round_robin">Round-Robin (even load balance + failover)</option>
+                                <option value="least_latency">Least Latency (fastest upstream first)</option>
+                                <option value="cost_optimized">Cost Optimized (lowest tariff first)</option>
+                                <option value="random">Random Distribution</option>
+                            </select>
                         </div>
                         <div class="form-actions">
-                            <button class="term-btn full" onclick="createTier()">Establish Tier</button>
+                            <button class="term-btn full" onclick="createTier()">Create Combo</button>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <!-- Alias create/edit modal -->
+            <!-- Alias Modal -->
             <div class="modal-overlay" id="aliasModal" style="display:none">
                 <div class="modal-box">
                     <div class="panel-header">
-                        <span class="panel-title-serif" id="aliasModalTitle">Inscribe Alias</span>
+                        <span class="panel-title-serif" id="aliasModalTitle">New Direct Alias</span>
                         <button class="icon-btn sm" onclick="closeModal('aliasModal')" aria-label="Close">
                             <svg class="icon-sm"><use href="#sprite-close"></use></svg>
                         </button>
                     </div>
                     <div class="modal-body">
                         <div class="form-row">
-                            <label for="aliasName">Public Signet (client model string)</label>
+                            <label for="aliasName">Public Alias ID</label>
                             <input type="text" id="aliasName" class="term-input full" placeholder="e.g. claude-sonnet-direct">
                         </div>
                         <div class="form-row-inline">
                             <div>
-                                <label for="aliasProvider">Upstream</label>
+                                <label for="aliasProvider">Provider</label>
                                 <select id="aliasProvider" class="term-select full" onchange="populateAliasModelDropdown()">
-                                    <option value="">Select upstream</option>
+                                    <option value="">Select provider</option>
                                 </select>
                             </div>
                             <div>
@@ -575,27 +760,27 @@
                             </div>
                         </div>
                         <div class="form-row">
-                            <label for="aliasModel">Upstream Model Identifier</label>
+                            <label for="aliasModel">Upstream Model ID</label>
                             <input type="text" id="aliasModel" class="term-input full" placeholder="e.g. anthropic/claude-sonnet-4" list="aliasModelOptions">
                             <datalist id="aliasModelOptions"></datalist>
                         </div>
                         <div class="form-row-inline">
                             <div>
-                                <label for="aliasDisplay">Display Title (optional)</label>
-                                <input type="text" id="aliasDisplay" class="term-input full" placeholder="Defaults to public signet">
+                                <label for="aliasDisplay">Display Name</label>
+                                <input type="text" id="aliasDisplay" class="term-input full" placeholder="Optional">
                             </div>
                             <div>
-                                <label for="aliasOwnedBy">Custodian (optional)</label>
+                                <label for="aliasOwnedBy">Owned By</label>
                                 <input type="text" id="aliasOwnedBy" class="term-input full" placeholder="fllmingo">
                             </div>
                         </div>
                         <div class="form-row">
-                            <label for="aliasDescription">Annotation (optional)</label>
-                            <input type="text" id="aliasDescription" class="term-input full" placeholder="Routing provenance note">
+                            <label for="aliasDescription">Description</label>
+                            <input type="text" id="aliasDescription" class="term-input full" placeholder="Optional routing note">
                         </div>
                         <div class="form-actions">
-                            <button class="term-btn" onclick="saveAlias()">Record Alias</button>
-                            <button class="term-btn muted-btn" onclick="closeModal('aliasModal')">Dismiss</button>
+                            <button class="term-btn" onclick="saveAlias()">Save Alias</button>
+                            <button class="term-btn muted-btn" onclick="closeModal('aliasModal')">Cancel</button>
                         </div>
                         <div id="aliasStatus" class="status-msg"></div>
                     </div>
@@ -603,625 +788,741 @@
             </div>
         </section>
 
-        <!-- LOGS PAGE -->
-        <section class="page" id="page-logs">
-            <div class="panel">
-                <div class="panel-header">
-                    <span class="panel-title-serif">Dispatch Chronicle</span>
-                    <span class="muted panel-sub">Select any entry to examine its full folio</span>
-                </div>
-                <div class="table-wrap">
-                    <table class="term-table" id="logsTable">
-                        <thead>
-                            <tr>
-                                <th>Folio</th>
-                                <th>Hour</th>
-                                <th>Model</th>
-                                <th>Upstream</th>
-                                <th>Code</th>
-                                <th class="num">Duration</th>
-                                <th class="num">Expenditure</th>
-                                <th class="num">Retried</th>
-                            </tr>
-                        </thead>
-                        <tbody id="logsBody">
-                            <tr><td colspan="8" class="muted">Consulting dispatch chronicle...</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </section>
-
-        <!-- INSPECT PAGE -->
-        <section class="page" id="page-inspect">
-            <div class="panel">
-                <div class="panel-header"><span class="panel-title-serif">Folio Payload Inspector</span></div>
-                <div class="inspect-controls">
-                    <input type="number" id="inspectId" placeholder="Folio number..." class="term-input" style="max-width:240px">
-                    <button class="term-btn" onclick="loadInspect()">Examine Folio</button>
-                </div>
-                <pre id="inspectContent" class="inspect-pre muted">Enter a numeric folio ID or select an entry from the Dispatch Chronicle.</pre>
-            </div>
-        </section>
-
-        <!-- CATALOG PAGE -->
+        <!-- ═══════════════════════════════════════════════════════
+             5. MODEL CATALOG
+             ═══════════════════════════════════════════════════════ -->
         <section class="page" id="page-catalog">
-            <div class="panel">
-                <div class="panel-header">
-                    <span class="panel-title-serif">Registered Model Catalogue</span>
-                    <button class="term-btn-sm" onclick="refreshCatalog()">Synchronize Catalogue</button>
+            <div class="workspace-head">
+                <div>
+                    <h1>Model Catalog</h1>
+                    <p class="muted">Live discovered models across all configured providers with context windows and pricing.</p>
                 </div>
-                <div class="inspect-controls">
-                    <input type="text" id="catalogSearch" placeholder="Search model or upstream..." class="term-input" oninput="filterCatalog()" style="max-width:280px">
-                    <select id="catalogProviderFilter" class="term-select" onchange="filterCatalog()" style="max-width:220px" aria-label="Filter by upstream">
-                        <option value="">All Upstreams</option>
+                <button class="term-btn" onclick="refreshCatalog()">
+                    <svg class="icon-xs"><use href="#sprite-refresh"></use></svg>
+                    Sync Models
+                </button>
+            </div>
+            <div class="panel">
+                <div class="explorer-toolbar">
+                    <div class="search-box">
+                        <svg class="icon-sm muted"><use href="#sprite-search"></use></svg>
+                        <input type="text" id="catalogSearch" placeholder="Search model ID or provider..." class="term-input" oninput="filterCatalog()">
+                    </div>
+                    <select id="catalogProviderFilter" class="term-select compact-select" onchange="filterCatalog()" aria-label="Filter by provider">
+                        <option value="">All Providers</option>
                     </select>
-                    <select id="catalogSort" class="term-select" onchange="filterCatalog()" style="max-width:150px" aria-label="Sort order">
-                        <option value="az">Order: A-Z</option>
-                        <option value="za">Order: Z-A</option>
+                    <select id="catalogSort" class="term-select compact-select" onchange="filterCatalog()" aria-label="Sort order">
+                        <option value="az">Sort: A-Z</option>
+                        <option value="za">Sort: Z-A</option>
                     </select>
-                    <select id="catalogPageSize" class="term-select" onchange="changeCatalogPageSize()" style="max-width:140px" aria-label="Entries per folio">
-                        <option value="25">25 / folio</option>
-                        <option value="50" selected>50 / folio</option>
-                        <option value="100">100 / folio</option>
-                        <option value="all">Complete roll</option>
+                    <select id="catalogPageSize" class="term-select compact-select" onchange="changeCatalogPageSize()" aria-label="Rows per page">
+                        <option value="25">25 / page</option>
+                        <option value="50" selected>50 / page</option>
+                        <option value="100">100 / page</option>
+                        <option value="all">Show all</option>
                     </select>
                 </div>
                 <div class="table-wrap">
                     <table class="term-table" id="catalogTable">
                         <thead>
                             <tr>
-                                <th>Model Identifier</th>
-                                <th>Upstream</th>
+                                <th>Model ID</th>
+                                <th>Provider</th>
                                 <th class="num">Context</th>
-                                <th class="num">Max Out</th>
-                                <th class="num">In Tariff</th>
-                                <th class="num">Out Tariff</th>
-                                <th>Chartered</th>
+                                <th class="num">Max Output</th>
+                                <th class="num">Input / 1K</th>
+                                <th class="num">Output / 1K</th>
+                                <th>Status</th>
+                                <th class="num">Try</th>
                             </tr>
                         </thead>
                         <tbody id="catalogBody">
-                            <tr><td colspan="7" class="muted">Select Synchronize Catalogue to poll active upstreams.</td></tr>
+                            <tr><td colspan="8" class="muted">Click Sync Models to poll configured providers.</td></tr>
                         </tbody>
                     </table>
                 </div>
                 <div id="catalogPagination" class="catalog-pagination" style="display:none">
                     <button class="term-btn-sm" onclick="catalogPrevPage()" id="catalogPrev">Previous</button>
-                    <span class="muted" id="catalogPageInfo">Folio 1 / 1</span>
+                    <span class="muted" id="catalogPageInfo">Page 1 / 1</span>
                     <button class="term-btn-sm" onclick="catalogNextPage()" id="catalogNext">Next</button>
                 </div>
             </div>
         </section>
 
-        <!-- LEADERBOARD PAGE -->
+        <!-- ═══════════════════════════════════════════════════════
+             6. MODEL ANALYTICS / LEADERBOARD
+             ═══════════════════════════════════════════════════════ -->
         <section class="page" id="page-leaderboard">
-            <div class="panel">
-                <div class="panel-header">
-                    <span class="panel-title-serif">Laureate Roll of Models</span>
-                    <div class="header-controls">
-                        <select id="leaderboardSort" class="term-select compact-select" onchange="loadLeaderboard()" aria-label="Order laureates by">
-                            <option value="requests" selected>By Dispatches</option>
-                            <option value="total_tokens">By Token Volume</option>
-                            <option value="cost">By Expenditure</option>
-                        </select>
-                        <select id="leaderboardPeriod" class="term-select compact-select" onchange="loadLeaderboard()" aria-label="Time horizon">
-                            <option value="today">Current Day</option>
-                            <option value="7d" selected>Seven Days</option>
-                            <option value="30d">Thirty Days</option>
-                            <option value="all">Complete Annals</option>
-                        </select>
-                    </div>
+            <div class="workspace-head">
+                <div>
+                    <h1>Model Analytics &amp; Rankings</h1>
+                    <p class="muted">Compare model throughput, reliability, latency, and API-equivalent cost share.</p>
                 </div>
+                <div class="header-controls">
+                    <select id="leaderboardSort" class="term-select compact-select" onchange="loadLeaderboard()" aria-label="Sort analytics by">
+                        <option value="requests" selected>Rank by Requests</option>
+                        <option value="total_tokens">Rank by Tokens</option>
+                        <option value="cost">Rank by Spend ($)</option>
+                        <option value="latency">Rank by Latency</option>
+                    </select>
+                    <select id="leaderboardPeriod" class="term-select compact-select" onchange="loadLeaderboard()" aria-label="Analytics window">
+                        <option value="today">Today</option>
+                        <option value="24h">Last 24 Hours</option>
+                        <option value="7d" selected>Last 7 Days</option>
+                        <option value="30d">Last 30 Days</option>
+                        <option value="all">All Time</option>
+                    </select>
+                </div>
+            </div>
+            <div class="panel">
                 <div class="table-wrap">
                     <table class="term-table" id="leaderboardTable">
                         <thead>
                             <tr>
-                                <th>Order</th>
+                                <th>Rank</th>
                                 <th>Model</th>
-                                <th>Upstream</th>
-                                <th class="num">Dispatches</th>
-                                <th class="num">Prompt</th>
-                                <th class="num">Completion</th>
-                                <th class="num">Volume &amp; Share</th>
+                                <th>Provider</th>
+                                <th class="num">Requests</th>
+                                <th class="num">Success</th>
+                                <th class="num">Avg Latency</th>
+                                <th class="num">Spend</th>
+                                <th class="num">Tokens &amp; Share</th>
                             </tr>
                         </thead>
                         <tbody id="leaderboardBody">
-                            <tr><td colspan="7" class="muted">Compiling laureate roll...</td></tr>
+                            <tr><td colspan="8" class="muted">Loading model analytics...</td></tr>
                         </tbody>
                     </table>
                 </div>
             </div>
         </section>
 
-        <!-- CONFIG PAGE -->
-        <section class="page" id="page-config">
-            <div class="panel">
-                <div class="panel-header">
-                    <span class="panel-title-serif">Sovereign Charter Specification (JSON / YAML)</span>
-                    <button class="term-btn-sm" onclick="saveConfig()">Seal &amp; Reload</button>
+        <!-- ═══════════════════════════════════════════════════════
+             7. MODEL PLAYGROUND (OmniRoute Live Route & Stream Studio)
+             ═══════════════════════════════════════════════════════ -->
+        <section class="page" id="page-playground">
+            <div class="workspace-head">
+                <div>
+                    <h1>Model Playground</h1>
+                    <p class="muted">Test combos, aliases, and passthrough models live with real-time TTFT, tok/s, and failover telemetry.</p>
                 </div>
-                <textarea class="config-editor" id="configEditor" spellcheck="false" aria-label="Router configuration"></textarea>
-                <div id="configStatus" class="panel-foot muted"></div>
+                <div class="header-controls">
+                    <button class="term-btn-sm muted-btn" type="button" onclick="clearPlayground()">Clear Session</button>
+                </div>
+            </div>
+
+            <div class="playground-shell">
+                <aside class="panel pg-config">
+                    <div class="panel-header"><span class="panel-title-serif">Route Parameters</span></div>
+                    <div class="panel-pad">
+                        <div class="form-row">
+                            <label for="pgModelSelect">Target Combo / Model</label>
+                            <select id="pgModelSelect" class="term-select full" onchange="onPgModelSelectChange()">
+                                <option value="">Select target...</option>
+                            </select>
+                        </div>
+                        <div class="form-row">
+                            <label for="pgCustomModel">Or Explicit Model ID</label>
+                            <input type="text" id="pgCustomModel" class="term-input full" placeholder="provider/model-id">
+                        </div>
+                        <div class="form-row">
+                            <label for="pgSystemPrompt">System Prompt</label>
+                            <textarea id="pgSystemPrompt" class="term-input full" rows="3" placeholder="Optional system instructions..."></textarea>
+                        </div>
+                        <div class="form-row-inline">
+                            <div>
+                                <label for="pgTemp">Temperature</label>
+                                <input type="number" id="pgTemp" class="term-input" value="0.7" step="0.1" min="0" max="2">
+                            </div>
+                            <div>
+                                <label for="pgMaxTokens">Max Tokens</label>
+                                <input type="number" id="pgMaxTokens" class="term-input" value="2048" min="16" max="131072">
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <label class="check-label">
+                                <input type="checkbox" id="pgStreamToggle" checked>
+                                <span>Stream response via SSE</span>
+                            </label>
+                        </div>
+                    </div>
+                </aside>
+
+                <div class="panel pg-workbench">
+                    <div class="pg-telemetry-bar" id="pgTelemetryBar">
+                        <span>Target: <code id="pgMetaTarget">-</code></span>
+                        <span>TTFT: <code id="pgMetaTtft">-</code></span>
+                        <span>Speed: <code id="pgMetaSpeed">-</code></span>
+                        <span>Tokens: <code id="pgMetaTokens">-</code></span>
+                        <span>Cost: <code id="pgMetaCost">-</code></span>
+                    </div>
+                    <div class="pg-transcript" id="pgTranscript">
+                        <div class="pg-empty muted">Select a combo or model on the left and send a test prompt below.</div>
+                    </div>
+                    <div class="pg-composer">
+                        <textarea id="pgInput" class="term-input" rows="2" placeholder="Write a test prompt... (Ctrl+Enter to send)"></textarea>
+                        <div class="pg-composer-actions">
+                            <button type="button" class="term-btn btn-danger-solid" id="pgStopBtn" onclick="stopPlaygroundStream()" style="display:none">Stop</button>
+                            <button type="button" class="term-btn" id="pgSendBtn" onclick="sendPlaygroundPrompt()">Send</button>
+                        </div>
+                    </div>
+                </div>
             </div>
         </section>
 
-        <!-- SETTINGS PAGE -->
+        <!-- ═══════════════════════════════════════════════════════
+             8. SETTINGS 2.0 (Clean 6-Tab OmniRoute Workspace — Zero Clunk!)
+             ═══════════════════════════════════════════════════════ -->
         <section class="page" id="page-settings">
-
-            <!-- Full-Width Panel 1: API Keys -->
-            <div class="panel">
-                <div class="panel-header">
-                    <span class="panel-title-serif">Client API Keys</span>
-                    <button class="term-btn-sm btn-gold-outline" onclick="showGenerateKeyModal()">+ Issue Key</button>
-                </div>
-                <div class="table-wrap">
-                    <table class="term-table" id="keysTable">
-                        <thead>
-                            <tr>
-                                <th>Bearer Title</th>
-                                <th>Signet Prefix</th>
-                                <th>Permitted Tiers</th>
-                                <th>Expiry</th>
-                                <th>Allowance</th>
-                                <th class="num">Dispatches</th>
-                                <th>Standing</th>
-                                <th class="num">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="keysBody">
-                            <tr><td colspan="8" class="muted">Consulting signet ledger...</td></tr>
-                        </tbody>
-                    </table>
+            <div class="workspace-head">
+                <div>
+                    <h1>Gateway Settings</h1>
+                    <p class="muted">Appearance, client API keys, routing policies, resilience limits, alerts, and raw charter YAML.</p>
                 </div>
             </div>
 
-            <!-- 2-Column Architectural Grid for Ordinances -->
-            <div class="settings-bento">
+            <div class="settings-workspace">
+                <!-- Left Sub-Navigation Rail -->
+                <nav class="settings-nav" id="settingsSubNav" role="tablist" aria-label="Settings categories">
+                    <button type="button" class="settings-nav-btn active" data-stab="general" onclick="switchSettingsTab('general')">
+                        <svg class="icon-sm"><use href="#sprite-sun"></use></svg>
+                        <span>General &amp; Theme</span>
+                    </button>
+                    <button type="button" class="settings-nav-btn" data-stab="keys" onclick="switchSettingsTab('keys')">
+                        <svg class="icon-sm"><use href="#sprite-key"></use></svg>
+                        <span>Client API Keys</span>
+                    </button>
+                    <button type="button" class="settings-nav-btn" data-stab="routing" onclick="switchSettingsTab('routing')">
+                        <svg class="icon-sm"><use href="#sprite-tiers"></use></svg>
+                        <span>Routing &amp; Cipher</span>
+                    </button>
+                    <button type="button" class="settings-nav-btn" data-stab="resilience" onclick="switchSettingsTab('resilience')">
+                        <svg class="icon-sm"><use href="#sprite-shield"></use></svg>
+                        <span>Resilience &amp; Limits</span>
+                    </button>
+                    <button type="button" class="settings-nav-btn" data-stab="webhooks" onclick="switchSettingsTab('webhooks')">
+                        <svg class="icon-sm"><use href="#sprite-bell"></use></svg>
+                        <span>Alerts &amp; Webhooks</span>
+                    </button>
+                    <button type="button" class="settings-nav-btn" data-stab="config" onclick="switchSettingsTab('config')">
+                        <svg class="icon-sm"><use href="#sprite-code"></use></svg>
+                        <span>Config &amp; Backups</span>
+                    </button>
+                </nav>
 
-                <!-- Theme Folio -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Folio Palette</span></div>
-                    <div class="panel-pad">
-                        <div class="theme-grid" id="themeGrid">
-                            <div class="theme-card" data-theme-val="dark" onclick="selectTheme('dark')">
-                                <div class="theme-preview"><span style="background:#0e0d0b"></span><span style="background:#c8a256"></span><span style="background:#1a1814"></span></div>
-                                <div class="theme-name">Royal Basalte</div>
-                            </div>
-                            <div class="theme-card" data-theme-val="light" onclick="selectTheme('light')">
-                                <div class="theme-preview"><span style="background:#f5f0e6"></span><span style="background:#8a6520"></span><span style="background:#fbf9f4"></span></div>
-                                <div class="theme-name">Stockholm Vellum</div>
-                            </div>
-                            <div class="theme-card" data-theme-val="vscode" onclick="selectTheme('vscode')">
-                                <div class="theme-preview"><span style="background:#171615"></span><span style="background:#b89768"></span><span style="background:#211f1d"></span></div>
-                                <div class="theme-name">Library Walnut</div>
-                            </div>
-                            <div class="theme-card" data-theme-val="amoled" onclick="selectTheme('amoled')">
-                                <div class="theme-preview"><span style="background:#070706"></span><span style="background:#d4af63"></span><span style="background:#11100e"></span></div>
-                                <div class="theme-name">Obsidian Gold</div>
-                            </div>
-                            <div class="theme-card" data-theme-val="solarized" onclick="selectTheme('solarized')">
-                                <div class="theme-preview"><span style="background:#0c1920"></span><span style="background:#c29d52"></span><span style="background:#13252f"></span></div>
-                                <div class="theme-name">Prussian Archive</div>
-                            </div>
-                            <div class="theme-card" data-theme-val="nord" onclick="selectTheme('nord')">
-                                <div class="theme-preview"><span style="background:#1d2128"></span><span style="background:#c4a675"></span><span style="background:#262b34"></span></div>
-                                <div class="theme-name">Nordic Chancery</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+                <!-- Right Focused Pane Container -->
+                <div class="settings-panes">
 
-                <!-- Bidirectional Text Transform -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Lexical Cipher Middleware</span></div>
-                    <div class="panel-pad">
-                        <div class="form-row">
-                            <label class="check-label">
-                                <input type="checkbox" id="cfbEnabled">
-                                <span>Engage outbound lexical cipher transform</span>
-                            </label>
-                        </div>
-                        <div class="form-row">
-                            <label for="cfbMode">Cipher Discipline</label>
-                            <select id="cfbMode" class="term-select">
-                                <option value="symbol">Diamond Interpunct (resists confusable &amp; ZWS stripping)</option>
-                                <option value="homoglyph">Bijective Homoglyph + ZWC</option>
-                                <option value="zws">Zero-Width Interstices</option>
-                            </select>
-                        </div>
-                        <div class="form-row">
-                            <label for="cfbProviders">Designated Upstreams (comma-separated, blank = all)</label>
-                            <input type="text" id="cfbProviders" class="term-input" placeholder="e.g. googleLMAO, rumotouchy_pool">
-                        </div>
-                        <div class="form-row">
-                            <label for="cfbExtraWords">Supplemental Lexicon (comma-separated, optional)</label>
-                            <input type="text" id="cfbExtraWords" class="term-input" placeholder="e.g. customterm1, customterm2">
-                        </div>
-                        <div class="check-stack">
-                            <label class="check-label">
-                                <input type="checkbox" id="cfbCodeSafe" checked>
-                                <span>Preserve code blocks, URIs, file paths, and tool frames</span>
-                            </label>
-                            <label class="check-label">
-                                <input type="checkbox" id="cfbIncludeTools" checked>
-                                <span>Cipher prose inside tool-result transcripts</span>
-                            </label>
-                            <label class="check-label">
-                                <input type="checkbox" id="cfbDeobfuscate" checked>
-                                <span>Restore inbound responses &amp; tool invocations to pure ASCII</span>
-                            </label>
-                        </div>
-                        <div class="form-actions">
-                            <button class="term-btn" onclick="saveContentFilterBypass()">Seal Cipher Policy</button>
-                        </div>
-                        <div id="cfbStatus" class="status-msg"></div>
-                    </div>
-                </div>
-
-                <!-- User-Agent Harness -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Envoy Header Persona</span></div>
-                    <div class="panel-pad">
-                        <div class="form-row">
-                            <label for="uaPreset">Upstream Client Attestation</label>
-                            <select id="uaPreset" class="term-select full" onchange="onUaPresetChange()">
-                                <option value="fllmingo">FLLMingo / Default (FLLMingo/1.0)</option>
-                                <option value="claude_code">Claude Code (claude-code/0.2.29)</option>
-                                <option value="roo_code">Roo Code (Roo-Code/3.0.0)</option>
-                                <option value="codex">Codex CLI (codex-cli/0.1.0)</option>
-                                <option value="cursor">Cursor (Cursor/0.45.11)</option>
-                                <option value="cline">Cline (Cline/3.0.0)</option>
-                                <option value="aider">Aider (aider/0.72.0)</option>
-                                <option value="continue">Continue (continue/0.9.0)</option>
-                                <option value="windsurf">Windsurf (Windsurf/1.0.0)</option>
-                                <option value="openhands">OpenHands (OpenHands/0.14.0)</option>
-                                <option value="goose">Goose (goose/1.0.0)</option>
-                                <option value="chrome">Chrome / Browser</option>
-                                <option value="httpx">Python httpx (python-httpx/0.27.0)</option>
-                                <option value="passthrough">Passthrough Client User-Agent</option>
-                                <option value="custom">Custom User-Agent String</option>
-                            </select>
-                        </div>
-                        <div class="form-row" id="uaCustomRow" style="display:none">
-                            <label for="uaCustomValue">Custom User-Agent</label>
-                            <input type="text" id="uaCustomValue" class="term-input full" placeholder="e.g. MyCustomHarness/1.0" oninput="updateUaPreview()">
-                        </div>
-                        <div class="form-row">
-                            <label>Dispatched Header Specimen</label>
-                            <div id="uaActivePreview" class="header-preview-box"></div>
-                        </div>
-                        <div class="form-actions">
-                            <button class="term-btn" type="button" onclick="saveUserAgentSettings()">Record Persona</button>
-                        </div>
-                        <div id="uaStatus" class="status-msg"></div>
-                    </div>
-                </div>
-
-                <!-- Passthrough -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Passthrough Franchise</span></div>
-                    <div class="panel-pad">
-                        <div id="passthroughSettings">
-                            <div class="muted">Consulting passthrough franchise...</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Circuit Breaker -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Quarantine Ordinance</span></div>
-                    <div class="panel-pad">
-                        <div class="form-row">
-                            <label class="check-label">
-                                <input type="checkbox" id="cbEnabled">
-                                <span>Sequester faltering upstreams automatically</span>
-                            </label>
-                        </div>
-                        <div class="form-row-inline">
-                            <div>
-                                <label for="cbThreshold">Fault Threshold</label>
-                                <input type="number" id="cbThreshold" class="term-input" value="3" min="1" max="20">
-                            </div>
-                            <div>
-                                <label for="cbRecovery">Sequestration Span (s)</label>
-                                <input type="number" id="cbRecovery" class="term-input" value="60" min="5" max="3600">
-                            </div>
-                        </div>
-                        <div class="form-actions">
-                            <button class="term-btn" onclick="saveCircuitBreaker()">Record Ordinance</button>
-                        </div>
-                        <div id="cbStatus" class="status-msg"></div>
-                    </div>
-                </div>
-
-                <!-- Health Probes -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Sentinel Health Vigils</span></div>
-                    <div class="panel-pad">
-                        <div class="form-row">
-                            <label class="check-label">
-                                <input type="checkbox" id="probeEnabled">
-                                <span>Conduct periodic upstream /models vigils</span>
-                            </label>
-                        </div>
-                        <div class="form-row">
-                            <label for="probeInterval">Vigil Cadence (seconds)</label>
-                            <input type="number" id="probeInterval" class="term-input" value="300" min="60" max="3600">
-                        </div>
-                        <div class="form-actions">
-                            <button class="term-btn" onclick="saveHealthProbe()">Record Vigil</button>
-                        </div>
-                        <div id="probeStatus" class="status-msg"></div>
-                    </div>
-                </div>
-
-                <!-- Rate Limiting -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Inbound Cadence Governance</span></div>
-                    <div class="panel-pad">
-                        <div class="form-row">
-                            <label class="check-label">
-                                <input type="checkbox" id="rateLimitEnabled">
-                                <span>Govern request cadence across /v1/*</span>
-                            </label>
-                        </div>
-                        <div class="form-row-inline">
-                            <div>
-                                <label for="rateLimitRpm">Dispatches / Minute</label>
-                                <input type="number" id="rateLimitRpm" class="term-input" value="60" min="1" max="10000">
-                            </div>
-                            <div>
-                                <label for="rateLimitPer">Partition Key</label>
-                                <select id="rateLimitPer" class="term-select">
-                                    <option value="ip">Client Address (IP)</option>
-                                    <option value="api_key">Issued Signet</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div class="form-actions">
-                            <button class="term-btn" onclick="saveRateLimit()">Record Cadence</button>
-                        </div>
-                        <div id="rateLimitStatus" class="status-msg"></div>
-                    </div>
-                </div>
-
-                <!-- Cost Budgets -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Exchequer Ceilings</span></div>
-                    <div class="panel-pad">
-                        <div class="form-row">
-                            <label class="check-label">
-                                <input type="checkbox" id="budgetEnabled">
-                                <span>Enforce daily and monthly expenditure ceilings</span>
-                            </label>
-                        </div>
-                        <div class="form-row-inline">
-                            <div>
-                                <label for="budgetDaily">Daily ($)</label>
-                                <input type="number" id="budgetDaily" class="term-input" value="0" min="0" step="0.5">
-                            </div>
-                            <div>
-                                <label for="budgetMonthly">Monthly ($)</label>
-                                <input type="number" id="budgetMonthly" class="term-input" value="0" min="0" step="10">
-                            </div>
-                            <div>
-                                <label for="budgetAlertAt">Notice (%)</label>
-                                <input type="number" id="budgetAlertAt" class="term-input" value="80" min="1" max="100">
-                            </div>
-                        </div>
-                        <div class="form-row">
-                            <label class="check-label">
-                                <input type="checkbox" id="budgetAutoPause">
-                                <span>Halt dispatches when daily ceiling is reached</span>
-                            </label>
-                        </div>
-                        <div class="form-actions">
-                            <button class="term-btn" onclick="saveBudget()">Seal Exchequer</button>
-                        </div>
-                        <div id="budgetStatus" class="status-msg"></div>
-                        <div id="budgetUsage" class="budget-usage"></div>
-                    </div>
-                </div>
-
-                <!-- Webhook Alerts -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Courier Dispatches (Webhooks)</span></div>
-                    <div class="panel-pad">
-                        <div class="form-row">
-                            <label class="check-label">
-                                <input type="checkbox" id="webhookEnabled">
-                                <span>Transmit sequestration &amp; exchequer notices</span>
-                            </label>
-                        </div>
-                        <div class="form-row">
-                            <label for="webhookType">Courier Protocol</label>
-                            <select id="webhookType" class="term-select full">
-                                <option value="discord">Discord</option>
-                                <option value="slack">Slack</option>
-                                <option value="custom">Custom JSON</option>
-                            </select>
-                        </div>
-                        <div class="form-row">
-                            <label for="webhookUrl">Destination URI</label>
-                            <div class="secret-input-wrap">
-                                <input type="password" id="webhookUrl" class="term-input full" placeholder="https://discord.com/api/webhooks/...">
-                                <button type="button" class="pw-toggle" onclick="toggleSecretInput('webhookUrl', this)" aria-label="Show URL">
-                                    <svg class="icon"><use href="#sprite-eye"></use></svg>
-                                </button>
-                            </div>
-                            <div class="muted field-hint" id="webhookUrlHint"></div>
-                        </div>
-                        <div class="form-actions">
-                            <button class="term-btn" onclick="saveWebhook()">Record Courier</button>
-                            <button class="term-btn muted-btn" onclick="testWebhook()">Dispatch Test</button>
-                        </div>
-                        <div id="webhookStatus" class="status-msg"></div>
-                    </div>
-                </div>
-
-                <!-- Change Password -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Custodian Passphrase</span></div>
-                    <div class="panel-pad">
-                        <div class="form-row">
-                            <label for="settingsCurrent">Current Access Key</label>
-                            <div class="secret-input-wrap">
-                                <input type="password" id="settingsCurrent" class="term-input full" placeholder="Current operator token" autocomplete="current-password">
-                                <button type="button" class="pw-toggle" onclick="toggleSecretInput('settingsCurrent', this)" aria-label="Show token">
-                                    <svg class="icon"><use href="#sprite-eye"></use></svg>
-                                </button>
-                            </div>
-                        </div>
-                        <div class="form-row-inline">
-                            <div>
-                                <label for="settingsNew">New Passphrase</label>
-                                <div class="secret-input-wrap">
-                                    <input type="password" id="settingsNew" class="term-input full" placeholder="Min 6 chars" autocomplete="new-password">
-                                    <button type="button" class="pw-toggle" onclick="toggleSecretInput('settingsNew', this)" aria-label="Show password">
-                                        <svg class="icon"><use href="#sprite-eye"></use></svg>
-                                    </button>
-                                </div>
-                            </div>
-                            <div>
-                                <label for="settingsConfirm">Confirm New</label>
-                                <div class="secret-input-wrap">
-                                    <input type="password" id="settingsConfirm" class="term-input full" placeholder="Repeat passphrase" autocomplete="new-password">
-                                    <button type="button" class="pw-toggle" onclick="toggleSecretInput('settingsConfirm', this)" aria-label="Show password">
-                                        <svg class="icon"><use href="#sprite-eye"></use></svg>
-                                    </button>
+                    <!-- TAB 1: GENERAL & APPEARANCE -->
+                    <div class="settings-pane active" id="stab-general">
+                        <div class="panel">
+                            <div class="panel-header"><span class="panel-title-serif">Color Theme</span></div>
+                            <div class="panel-pad">
+                                <div class="theme-grid" id="themeGrid">
+                                    <div class="theme-card" data-theme-val="dark" onclick="selectTheme('dark')">
+                                        <div class="theme-preview"><span style="background:#0c0d10"></span><span style="background:#d4a853"></span><span style="background:#15171d"></span></div>
+                                        <div class="theme-name">Obsidian Gold</div>
+                                    </div>
+                                    <div class="theme-card" data-theme-val="light" onclick="selectTheme('light')">
+                                        <div class="theme-preview"><span style="background:#f5f3ee"></span><span style="background:#8b641e"></span><span style="background:#ffffff"></span></div>
+                                        <div class="theme-name">Stockholm Light</div>
+                                    </div>
+                                    <div class="theme-card" data-theme-val="vscode" onclick="selectTheme('vscode')">
+                                        <div class="theme-preview"><span style="background:#171615"></span><span style="background:#b89768"></span><span style="background:#211f1d"></span></div>
+                                        <div class="theme-name">Library Walnut</div>
+                                    </div>
+                                    <div class="theme-card" data-theme-val="amoled" onclick="selectTheme('amoled')">
+                                        <div class="theme-preview"><span style="background:#060607"></span><span style="background:#e0b861"></span><span style="background:#101114"></span></div>
+                                        <div class="theme-name">Pure Onyx</div>
+                                    </div>
+                                    <div class="theme-card" data-theme-val="solarized" onclick="selectTheme('solarized')">
+                                        <div class="theme-preview"><span style="background:#0b161c"></span><span style="background:#c29d52"></span><span style="background:#13252f"></span></div>
+                                        <div class="theme-name">Prussian Slate</div>
+                                    </div>
+                                    <div class="theme-card" data-theme-val="nord" onclick="selectTheme('nord')">
+                                        <div class="theme-preview"><span style="background:#1b1e24"></span><span style="background:#7fa8c9"></span><span style="background:#252a32"></span></div>
+                                        <div class="theme-name">Nordic Frost</div>
+                                    </div>
                                 </div>
                             </div>
                         </div>
-                        <div class="form-actions">
-                            <button class="term-btn" onclick="changePassword()">Rotate Passphrase</button>
-                        </div>
-                        <div id="passwordStatus" class="status-msg"></div>
-                    </div>
-                </div>
 
-                <!-- Backup / Restore -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Archival Folio &amp; Restoration</span></div>
-                    <div class="panel-pad">
-                        <p class="muted card-desc">Export a complete YAML charter backup of upstreams, tiers, aliases, and ordinances, or restore from archive.</p>
-                        <div class="form-actions">
-                            <button class="term-btn" onclick="downloadBackup()">Export Charter</button>
-                            <button class="term-btn muted-btn" onclick="document.getElementById('restoreFile').click()">Restore Archive</button>
-                            <input type="file" id="restoreFile" accept=".json,.yaml,.yml" style="display:none" onchange="restoreBackup(event)">
-                        </div>
-                        <div id="backupStatus" class="status-msg"></div>
-                    </div>
-                </div>
+                        <div class="settings-two-col">
+                            <div class="panel">
+                                <div class="panel-header"><span class="panel-title-serif">Node &amp; Storage Diagnostics</span></div>
+                                <div class="panel-pad">
+                                    <div class="diag-kv-list" id="dbDiagnosticsBox">
+                                        <div class="diag-kv"><span>Gateway Engine</span><code id="sysInfoVersion">FLLMingo v10</code></div>
+                                        <div class="diag-kv"><span>SQLite Journal</span><code id="diagJournal">WAL</code></div>
+                                        <div class="diag-kv"><span>Database Size</span><code id="diagDbSize">-- MB</code></div>
+                                        <div class="diag-kv"><span>Logged Dispatches</span><code id="diagTotalRows">--</code></div>
+                                    </div>
+                                </div>
+                            </div>
 
-                <!-- Export Logs & System Info -->
-                <div class="panel">
-                    <div class="panel-header"><span class="panel-title-serif">Chronicle Transcripts</span></div>
-                    <div class="panel-pad">
-                        <div class="form-row-inline">
-                            <div>
-                                <label for="exportFormat">Transcript Format</label>
-                                <select id="exportFormat" class="term-select">
-                                    <option value="json">JSON</option>
-                                    <option value="csv">CSV</option>
+                            <div class="panel">
+                                <div class="panel-header"><span class="panel-title-serif">Operator Password</span></div>
+                                <div class="panel-pad">
+                                    <div class="form-row">
+                                        <label for="settingsCurrent">Current Token</label>
+                                        <div class="secret-input-wrap">
+                                            <input type="password" id="settingsCurrent" class="term-input full" placeholder="Current dashboard token" autocomplete="current-password">
+                                            <button type="button" class="pw-toggle" onclick="toggleSecretInput('settingsCurrent', this)" aria-label="Show token">
+                                                <svg class="icon"><use href="#sprite-eye"></use></svg>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="form-row-inline">
+                                        <div>
+                                            <label for="settingsNew">New Password</label>
+                                            <div class="secret-input-wrap">
+                                                <input type="password" id="settingsNew" class="term-input full" placeholder="Min 6 chars" autocomplete="new-password">
+                                                <button type="button" class="pw-toggle" onclick="toggleSecretInput('settingsNew', this)" aria-label="Show password">
+                                                    <svg class="icon"><use href="#sprite-eye"></use></svg>
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div>
+                                            <label for="settingsConfirm">Confirm New</label>
+                                            <div class="secret-input-wrap">
+                                                <input type="password" id="settingsConfirm" class="term-input full" placeholder="Repeat password" autocomplete="new-password">
+                                                <button type="button" class="pw-toggle" onclick="toggleSecretInput('settingsConfirm', this)" aria-label="Show password">
+                                                    <svg class="icon"><use href="#sprite-eye"></use></svg>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="form-actions">
+                                        <button class="term-btn" onclick="changePassword()">Update Password</button>
+                                    </div>
+                                    <div id="passwordStatus" class="status-msg"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- TAB 2: CLIENT API KEYS -->
+                    <div class="settings-pane" id="stab-keys">
+                        <div class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <span class="panel-title-serif">Client API Keys</span>
+                                    <span class="muted panel-sub">Counts only real inference calls (never <code>/v1/models</code> polls)</span>
+                                </div>
+                                <button class="term-btn" onclick="showGenerateKeyModal()">+ Issue API Key</button>
+                            </div>
+                            <div class="table-wrap">
+                                <table class="term-table" id="keysTable">
+                                    <thead>
+                                        <tr>
+                                            <th>Name</th>
+                                            <th>Key Prefix</th>
+                                            <th>Allowed Combos</th>
+                                            <th>Expires</th>
+                                            <th>Window Quota</th>
+                                            <th class="num">Inference Usage</th>
+                                            <th>Status</th>
+                                            <th class="num">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="keysBody">
+                                        <tr><td colspan="8" class="muted">Loading API keys...</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- TAB 3: ROUTING, CIPHER & HARNESS -->
+                    <div class="settings-pane" id="stab-routing">
+                        <div class="settings-two-col">
+                            <div class="panel">
+                                <div class="panel-header"><span class="panel-title-serif">Bidirectional Lexical Cipher</span></div>
+                                <div class="panel-pad">
+                                    <div class="form-row">
+                                        <label class="check-label">
+                                            <input type="checkbox" id="cfbEnabled">
+                                            <span>Enable outbound lexical cipher middleware</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-row">
+                                        <label for="cfbMode">Transform Strategy</label>
+                                        <select id="cfbMode" class="term-select">
+                                            <option value="symbol">Diamond Interpunct (resists confusable &amp; ZWS stripping)</option>
+                                            <option value="homoglyph">Bijective Homoglyph + ZWC</option>
+                                            <option value="zws">Zero-Width Spaces Only</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-row">
+                                        <label for="cfbProviders">Target Providers (comma-separated, empty = all)</label>
+                                        <input type="text" id="cfbProviders" class="term-input" placeholder="e.g. googleLMAO, paid_pool">
+                                    </div>
+                                    <div class="form-row">
+                                        <label for="cfbExtraWords">Extra Vocabulary (comma-separated, optional)</label>
+                                        <input type="text" id="cfbExtraWords" class="term-input" placeholder="custom1, custom2">
+                                    </div>
+                                    <div class="check-stack">
+                                        <label class="check-label">
+                                            <input type="checkbox" id="cfbCodeSafe" checked>
+                                            <span>Protect code blocks, URLs, file paths, and tool markers</span>
+                                        </label>
+                                        <label class="check-label">
+                                            <input type="checkbox" id="cfbIncludeTools" checked>
+                                            <span>Transform prose inside tool-result transcripts</span>
+                                        </label>
+                                        <label class="check-label">
+                                            <input type="checkbox" id="cfbDeobfuscate" checked>
+                                            <span>Normalize inbound responses &amp; tool calls back to pure ASCII</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-actions">
+                                        <button class="term-btn" onclick="saveContentFilterBypass()">Save Cipher Policy</button>
+                                    </div>
+                                    <div id="cfbStatus" class="status-msg"></div>
+                                </div>
+                            </div>
+
+                            <div class="stack-col">
+                                <div class="panel">
+                                    <div class="panel-header"><span class="panel-title-serif">Client Fingerprint Harness</span></div>
+                                    <div class="panel-pad">
+                                        <div class="form-row">
+                                            <label for="uaPreset">Upstream User-Agent Profile</label>
+                                            <select id="uaPreset" class="term-select full" onchange="onUaPresetChange()">
+                                                <option value="fllmingo">FLLMingo / Default (FLLMingo/1.0)</option>
+                                                <option value="claude_code">Claude Code (claude-code/0.2.29)</option>
+                                                <option value="roo_code">Roo Code (Roo-Code/3.0.0)</option>
+                                                <option value="codex">Codex CLI (codex-cli/0.1.0)</option>
+                                                <option value="cursor">Cursor (Cursor/0.45.11)</option>
+                                                <option value="cline">Cline (Cline/3.0.0)</option>
+                                                <option value="aider">Aider (aider/0.72.0)</option>
+                                                <option value="continue">Continue (continue/0.9.0)</option>
+                                                <option value="windsurf">Windsurf (Windsurf/1.0.0)</option>
+                                                <option value="openhands">OpenHands (OpenHands/0.14.0)</option>
+                                                <option value="goose">Goose (goose/1.0.0)</option>
+                                                <option value="chrome">Chrome / Browser</option>
+                                                <option value="httpx">Python httpx (python-httpx/0.27.0)</option>
+                                                <option value="passthrough">Passthrough Client User-Agent</option>
+                                                <option value="custom">Custom User-Agent String</option>
+                                            </select>
+                                        </div>
+                                        <div class="form-row" id="uaCustomRow" style="display:none">
+                                            <label for="uaCustomValue">Custom User-Agent</label>
+                                            <input type="text" id="uaCustomValue" class="term-input full" placeholder="MyHarness/1.0" oninput="updateUaPreview()">
+                                        </div>
+                                        <div class="form-row">
+                                            <label>Dispatched Header Specimen</label>
+                                            <div id="uaActivePreview" class="header-preview-box"></div>
+                                        </div>
+                                        <div class="form-actions">
+                                            <button class="term-btn" type="button" onclick="saveUserAgentSettings()">Save Harness</button>
+                                        </div>
+                                        <div id="uaStatus" class="status-msg"></div>
+                                    </div>
+                                </div>
+
+                                <div class="panel">
+                                    <div class="panel-header"><span class="panel-title-serif">Passthrough Routing</span></div>
+                                    <div class="panel-pad">
+                                        <div id="passthroughSettings">
+                                            <div class="muted">Loading passthrough settings...</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="panel">
+                            <div class="panel-header">
+                                <span class="panel-title-serif">System Prompt Templates</span>
+                                <button class="term-btn-sm btn-gold-outline" onclick="showCreateTemplate()">+ New Template</button>
+                            </div>
+                            <div class="table-wrap">
+                                <table class="term-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Name</th>
+                                            <th>Description</th>
+                                            <th>Default Target</th>
+                                            <th class="num">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="templatesBody">
+                                        <tr><td colspan="4" class="muted">No prompt templates configured</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- TAB 4: RESILIENCE, LIMITS & BUDGETS -->
+                    <div class="settings-pane" id="stab-resilience">
+                        <div class="settings-two-col">
+                            <div class="panel">
+                                <div class="panel-header"><span class="panel-title-serif">Circuit Breaker</span></div>
+                                <div class="panel-pad">
+                                    <div class="form-row">
+                                        <label class="check-label">
+                                            <input type="checkbox" id="cbEnabled">
+                                            <span>Auto-quarantine failing providers</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-row-inline">
+                                        <div>
+                                            <label for="cbThreshold">Failure Threshold</label>
+                                            <input type="number" id="cbThreshold" class="term-input" value="3" min="1" max="20">
+                                        </div>
+                                        <div>
+                                            <label for="cbRecovery">Cooldown (s)</label>
+                                            <input type="number" id="cbRecovery" class="term-input" value="60" min="5" max="3600">
+                                        </div>
+                                    </div>
+                                    <div class="form-actions">
+                                        <button class="term-btn" onclick="saveCircuitBreaker()">Save Circuit Breaker</button>
+                                    </div>
+                                    <div id="cbStatus" class="status-msg"></div>
+                                </div>
+                            </div>
+
+                            <div class="panel">
+                                <div class="panel-header"><span class="panel-title-serif">Background Health Probes</span></div>
+                                <div class="panel-pad">
+                                    <div class="form-row">
+                                        <label class="check-label">
+                                            <input type="checkbox" id="probeEnabled">
+                                            <span>Ping upstream <code>/models</code> periodically (zero request inflation)</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-row">
+                                        <label for="probeInterval">Probe Interval (seconds)</label>
+                                        <input type="number" id="probeInterval" class="term-input" value="300" min="60" max="3600">
+                                    </div>
+                                    <div class="form-actions">
+                                        <button class="term-btn" onclick="saveHealthProbe()">Save Probes</button>
+                                    </div>
+                                    <div id="probeStatus" class="status-msg"></div>
+                                </div>
+                            </div>
+
+                            <div class="panel">
+                                <div class="panel-header"><span class="panel-title-serif">Inbound Rate Limiter</span></div>
+                                <div class="panel-pad">
+                                    <div class="form-row">
+                                        <label class="check-label">
+                                            <input type="checkbox" id="rateLimitEnabled">
+                                            <span>Enforce token-bucket rate limits on <code>/v1/*</code></span>
+                                        </label>
+                                    </div>
+                                    <div class="form-row-inline">
+                                        <div>
+                                            <label for="rateLimitRpm">Requests / Minute</label>
+                                            <input type="number" id="rateLimitRpm" class="term-input" value="60" min="1" max="10000">
+                                        </div>
+                                        <div>
+                                            <label for="rateLimitPer">Partition By</label>
+                                            <select id="rateLimitPer" class="term-select">
+                                                <option value="ip">Client IP</option>
+                                                <option value="api_key">API Key</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div class="form-actions">
+                                        <button class="term-btn" onclick="saveRateLimit()">Save Rate Limit</button>
+                                    </div>
+                                    <div id="rateLimitStatus" class="status-msg"></div>
+                                </div>
+                            </div>
+
+                            <div class="panel">
+                                <div class="panel-header"><span class="panel-title-serif">Cost Budgets</span></div>
+                                <div class="panel-pad">
+                                    <div class="form-row">
+                                        <label class="check-label">
+                                            <input type="checkbox" id="budgetEnabled">
+                                            <span>Enforce daily and monthly expenditure caps</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-row-inline">
+                                        <div>
+                                            <label for="budgetDaily">Daily ($)</label>
+                                            <input type="number" id="budgetDaily" class="term-input" value="0" min="0" step="0.5">
+                                        </div>
+                                        <div>
+                                            <label for="budgetMonthly">Monthly ($)</label>
+                                            <input type="number" id="budgetMonthly" class="term-input" value="0" min="0" step="10">
+                                        </div>
+                                        <div>
+                                            <label for="budgetAlertAt">Alert (%)</label>
+                                            <input type="number" id="budgetAlertAt" class="term-input" value="80" min="1" max="100">
+                                        </div>
+                                    </div>
+                                    <div class="form-row">
+                                        <label class="check-label">
+                                            <input type="checkbox" id="budgetAutoPause">
+                                            <span>Auto-pause inference when daily cap is reached</span>
+                                        </label>
+                                    </div>
+                                    <div class="form-actions">
+                                        <button class="term-btn" onclick="saveBudget()">Save Budget</button>
+                                    </div>
+                                    <div id="budgetStatus" class="status-msg"></div>
+                                    <div id="budgetUsage" class="budget-usage"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="panel">
+                            <div class="panel-header">
+                                <span class="panel-title-serif">Per-Provider Latency Percentiles</span>
+                                <select id="latencyPeriod" class="term-select compact-select" onchange="loadLatency()" aria-label="Latency window">
+                                    <option value="today">Today</option>
+                                    <option value="24h">24 Hours</option>
+                                    <option value="7d" selected>7 Days</option>
+                                    <option value="30d">30 Days</option>
+                                    <option value="all">All Time</option>
                                 </select>
                             </div>
-                            <div>
-                                <label for="exportDays">Horizon (Days)</label>
-                                <input type="number" id="exportDays" class="term-input" value="7" min="1" max="365">
+                            <div class="table-wrap">
+                                <table class="term-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Provider</th>
+                                            <th class="num">Samples</th>
+                                            <th class="num">TTFT p50</th>
+                                            <th class="num">p50</th>
+                                            <th class="num">p95</th>
+                                            <th class="num">p99</th>
+                                            <th class="num">Mean</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="latencyBody">
+                                        <tr><td colspan="7" class="muted">No latency samples recorded</td></tr>
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
-                        <div class="form-actions">
-                            <button class="term-btn" onclick="exportLogs()">Export Transcript</button>
-                        </div>
-                        <div class="sys-mini-meta muted">
-                            <span>Bind Port <code>8100</code></span>
-                            <span>Edition <code id="sysInfoVersion">FLLMingo Laureate</code></span>
+                    </div>
+
+                    <!-- TAB 5: ALERTS & WEBHOOKS -->
+                    <div class="settings-pane" id="stab-webhooks">
+                        <div class="panel" style="max-width:680px">
+                            <div class="panel-header"><span class="panel-title-serif">Webhook Incident Alerts</span></div>
+                            <div class="panel-pad">
+                                <p class="muted card-desc">Dispatch real-time notifications to Discord, Slack, or a custom HTTP endpoint whenever a provider trips its circuit breaker or budget thresholds are crossed.</p>
+                                <div class="form-row">
+                                    <label class="check-label">
+                                        <input type="checkbox" id="webhookEnabled">
+                                        <span>Enable outbound webhook alerts</span>
+                                    </label>
+                                </div>
+                                <div class="form-row">
+                                    <label for="webhookType">Payload Format</label>
+                                    <select id="webhookType" class="term-select full">
+                                        <option value="discord">Discord Embed</option>
+                                        <option value="slack">Slack Block</option>
+                                        <option value="custom">Custom JSON</option>
+                                    </select>
+                                </div>
+                                <div class="form-row">
+                                    <label for="webhookUrl">Webhook Endpoint URL</label>
+                                    <div class="secret-input-wrap">
+                                        <input type="password" id="webhookUrl" class="term-input full" placeholder="https://discord.com/api/webhooks/...">
+                                        <button type="button" class="pw-toggle" onclick="toggleSecretInput('webhookUrl', this)" aria-label="Show URL">
+                                            <svg class="icon"><use href="#sprite-eye"></use></svg>
+                                        </button>
+                                    </div>
+                                    <div class="muted field-hint" id="webhookUrlHint"></div>
+                                </div>
+                                <div class="form-actions">
+                                    <button class="term-btn" onclick="saveWebhook()">Save Webhook</button>
+                                    <button class="term-btn muted-btn" onclick="testWebhook()">Send Test Alert</button>
+                                </div>
+                                <div id="webhookStatus" class="status-msg"></div>
+                            </div>
                         </div>
                     </div>
-                </div>
 
-            </div><!-- /.settings-bento -->
+                    <!-- TAB 6: CONFIG YAML & BACKUPS -->
+                    <div class="settings-pane" id="stab-config">
+                        <div class="settings-two-col" style="margin-bottom:16px">
+                            <div class="panel">
+                                <div class="panel-header"><span class="panel-title-serif">Configuration Snapshots</span></div>
+                                <div class="panel-pad">
+                                    <p class="muted card-desc">Download a full YAML backup of providers, combos, aliases, and policies, or restore from disk.</p>
+                                    <div class="form-actions">
+                                        <button class="term-btn" onclick="downloadBackup()">Download Snapshot</button>
+                                        <button class="term-btn muted-btn" onclick="document.getElementById('restoreFile').click()">Restore Snapshot</button>
+                                        <input type="file" id="restoreFile" accept=".json,.yaml,.yml" style="display:none" onchange="restoreBackup(event)">
+                                    </div>
+                                    <div id="backupStatus" class="status-msg"></div>
+                                </div>
+                            </div>
 
-            <!-- Full-Width Panel 2: Latency Percentiles -->
-            <div class="panel">
-                <div class="panel-header">
-                    <span class="panel-title-serif">Upstream Cadence Distribution</span>
-                    <select id="latencyPeriod" class="term-select compact-select" onchange="loadLatency()" aria-label="Latency window">
-                        <option value="today">Current Day</option>
-                        <option value="7d" selected>Seven Days</option>
-                        <option value="30d">Thirty Days</option>
-                        <option value="all">Complete Annals</option>
-                    </select>
-                </div>
-                <div class="table-wrap">
-                    <table class="term-table">
-                        <thead>
-                            <tr>
-                                <th>Upstream</th>
-                                <th class="num">Samples</th>
-                                <th class="num">p50</th>
-                                <th class="num">p95</th>
-                                <th class="num">p99</th>
-                                <th class="num">Mean</th>
-                            </tr>
-                        </thead>
-                        <tbody id="latencyBody">
-                            <tr><td colspan="6" class="muted">No cadence samples recorded yet</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+                            <div class="panel">
+                                <div class="panel-header"><span class="panel-title-serif">Export Request Logs</span></div>
+                                <div class="panel-pad">
+                                    <div class="form-row-inline">
+                                        <div>
+                                            <label for="exportFormat">Format</label>
+                                            <select id="exportFormat" class="term-select">
+                                                <option value="json">JSON</option>
+                                                <option value="csv">CSV</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label for="exportDays">Horizon (Days)</label>
+                                            <input type="number" id="exportDays" class="term-input" value="7" min="1" max="365">
+                                        </div>
+                                    </div>
+                                    <div class="form-actions">
+                                        <button class="term-btn" onclick="exportLogs()">Export Logs</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
 
-            <!-- Full-Width Panel 3: Prompt Templates -->
-            <div class="panel">
-                <div class="panel-header">
-                    <span class="panel-title-serif">Prompt Templates</span>
-                    <button class="term-btn-sm btn-gold-outline" onclick="showCreateTemplate()">+ New Template</button>
-                </div>
-                <div class="table-wrap">
-                    <table class="term-table">
-                        <thead>
-                            <tr>
-                                <th>Canon</th>
-                                <th>Annotation</th>
-                                <th>Designated Tier / Model</th>
-                                <th class="num">Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="templatesBody">
-                            <tr><td colspan="4" class="muted">No prompt canons inscribed</td></tr>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
+                        <div class="panel">
+                            <div class="panel-header">
+                                <div>
+                                    <span class="panel-title-serif">Raw Configuration Editor</span>
+                                    <span class="muted panel-sub">Env-backed secrets are preserved automatically on save</span>
+                                </div>
+                                <button class="term-btn" onclick="saveConfig()">Save &amp; Hot-Reload</button>
+                            </div>
+                            <textarea class="config-editor" id="configEditor" spellcheck="false" aria-label="Router configuration"></textarea>
+                            <div id="configStatus" class="panel-foot muted"></div>
+                        </div>
+                    </div>
 
+                </div><!-- /.settings-panes -->
+            </div><!-- /.settings-workspace -->
         </section>
 
         <!-- Template Create/Edit Modal -->
         <div class="modal-overlay" id="templateModal" style="display:none">
             <div class="modal-panel">
                 <div class="panel-header">
-                    <span class="panel-title-serif" id="templateModalTitle">Inscribe Canon</span>
+                    <span class="panel-title-serif" id="templateModalTitle">New Prompt Template</span>
                     <button class="icon-btn sm" onclick="closeModal('templateModal')" aria-label="Close">
                         <svg class="icon-sm"><use href="#sprite-close"></use></svg>
                     </button>
                 </div>
                 <div class="modal-body">
                     <div class="form-row">
-                        <label for="tplName">Canon Designation</label>
+                        <label for="tplName">Template Name</label>
                         <input type="text" id="tplName" class="term-input full" placeholder="e.g. code-review">
                     </div>
                     <div class="form-row">
-                        <label for="tplDesc">Annotation</label>
-                        <input type="text" id="tplDesc" class="term-input full" placeholder="Purpose of this canon">
+                        <label for="tplDesc">Description</label>
+                        <input type="text" id="tplDesc" class="term-input full" placeholder="Purpose of this template">
                     </div>
                     <div class="form-row">
-                        <label for="tplSystem">System Directive</label>
-                        <textarea id="tplSystem" class="term-input full" rows="5" placeholder="You are a rigorous systems fellow..."></textarea>
+                        <label for="tplSystem">System Prompt</label>
+                        <textarea id="tplSystem" class="term-input full" rows="5" placeholder="You are a rigorous systems engineer..."></textarea>
                     </div>
                     <div class="form-row-inline">
                         <div>
-                            <label for="tplModel">Model / Tier</label>
+                            <label for="tplModel">Target Combo / Model</label>
                             <input type="text" id="tplModel" class="term-input" placeholder="standard">
                         </div>
                         <div>
@@ -1234,8 +1535,8 @@
                         </div>
                     </div>
                     <div class="form-actions">
-                        <button class="term-btn" onclick="saveTemplate()">Record Canon</button>
-                        <button class="term-btn muted-btn" onclick="closeModal('templateModal')">Dismiss</button>
+                        <button class="term-btn" onclick="saveTemplate()">Save Template</button>
+                        <button class="term-btn muted-btn" onclick="closeModal('templateModal')">Cancel</button>
                     </div>
                 </div>
             </div>
@@ -1245,73 +1546,130 @@
 
 </div><!-- /.app-shell -->
 
-<!-- 5-Slot Mobile Dock -->
+<!-- 5-Slot Mobile Bottom Dock -->
 <nav class="bottom-nav" id="bottomNav">
     <button class="bn-tab active" data-page="status">
         <svg class="bn-icon"><use href="#sprite-status"></use></svg>
-        <span>Ledger</span>
-    </button>
-    <button class="bn-tab" data-page="providers">
-        <svg class="bn-icon"><use href="#sprite-providers"></use></svg>
-        <span>Upstreams</span>
-    </button>
-    <button class="bn-tab" data-page="tiers">
-        <svg class="bn-icon"><use href="#sprite-tiers"></use></svg>
-        <span>Tiers</span>
+        <span>Overview</span>
     </button>
     <button class="bn-tab" data-page="logs">
         <svg class="bn-icon"><use href="#sprite-logs"></use></svg>
-        <span>Chronicle</span>
+        <span>Logs</span>
+    </button>
+    <button class="bn-tab" data-page="providers">
+        <svg class="bn-icon"><use href="#sprite-providers"></use></svg>
+        <span>Providers</span>
+    </button>
+    <button class="bn-tab" data-page="playground">
+        <svg class="bn-icon"><use href="#sprite-playground"></use></svg>
+        <span>Studio</span>
     </button>
     <button class="bn-more" type="button" onclick="toggleSidebar()">
         <svg class="bn-icon"><use href="#sprite-menu"></use></svg>
-        <span>Index</span>
+        <span>More</span>
     </button>
 </nav>
 
 </div><!-- /#app -->
 
+<!-- ═══════════════════════════════════════════════════════════════
+     GLOBAL SLIDE-OVER REQUEST TRACE DRAWER (Langfuse / OmniRoute Style)
+     ═══════════════════════════════════════════════════════════════ -->
+<div class="drawer-backdrop" id="requestDrawerBackdrop" onclick="closeRequestDrawer()"></div>
+<aside class="request-drawer" id="requestDrawer" aria-label="Request trace inspector">
+    <div class="drawer-head">
+        <div class="drawer-title-wrap">
+            <span class="drawer-id" id="drawerReqId">#--</span>
+            <span class="badge" id="drawerStatusBadge">200</span>
+            <span class="muted" id="drawerTimestamp">--</span>
+        </div>
+        <div class="drawer-head-actions">
+            <button type="button" class="icon-btn sm" onclick="stepRequestDrawer(-1)" title="Newer request" aria-label="Previous row">
+                <svg class="icon-sm"><use href="#sprite-chevron-up"></use></svg>
+            </button>
+            <button type="button" class="icon-btn sm" onclick="stepRequestDrawer(1)" title="Older request" aria-label="Next row">
+                <svg class="icon-sm"><use href="#sprite-chevron-down"></use></svg>
+            </button>
+            <button type="button" class="term-btn-sm" onclick="replayDrawerInPlayground()">Open in Studio</button>
+            <button type="button" class="term-btn-sm" onclick="copyDrawerCurl()">cURL</button>
+            <button type="button" class="icon-btn sm" onclick="closeRequestDrawer()" aria-label="Close drawer">
+                <svg class="icon-sm"><use href="#sprite-close"></use></svg>
+            </button>
+        </div>
+    </div>
+
+    <div class="drawer-summary-strip" id="drawerSummaryStrip"></div>
+
+    <div class="drawer-tabs">
+        <button type="button" class="drawer-tab active" data-dtab="conversation" onclick="switchDrawerTab('conversation')">Conversation</button>
+        <button type="button" class="drawer-tab" data-dtab="trace" onclick="switchDrawerTab('trace')">Telemetry &amp; Trace</button>
+        <button type="button" class="drawer-tab" data-dtab="raw" onclick="switchDrawerTab('raw')">Raw JSON</button>
+    </div>
+
+    <div class="drawer-body">
+        <div class="drawer-pane active" id="dtab-conversation"></div>
+        <div class="drawer-pane" id="dtab-trace"></div>
+        <div class="drawer-pane" id="dtab-raw">
+            <pre class="inspect-pre" id="inspectContent"></pre>
+        </div>
+    </div>
+</aside>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     CTRL+K / CMD+K COMMAND PALETTE
+     ═══════════════════════════════════════════════════════════════ -->
+<div class="modal-overlay" id="cmdkModal" style="display:none">
+    <div class="cmdk-box">
+        <div class="cmdk-input-row">
+            <svg class="icon muted"><use href="#sprite-search"></use></svg>
+            <input type="text" id="cmdkInput" class="cmdk-input" placeholder="Type a command, page, setting, or provider..." autocomplete="off" spellcheck="false" oninput="renderCommandPalette()">
+            <kbd onclick="closeModal('cmdkModal')" style="cursor:pointer">Esc</kbd>
+        </div>
+        <div class="cmdk-list" id="cmdkList"></div>
+    </div>
+</div>
+
 <!-- Generate Key Modal -->
 <div class="modal-overlay" id="generateKeyModal" style="display:none">
     <div class="modal-box">
         <div class="panel-header">
-            <span class="panel-title-serif">Issue Client Signet</span>
+            <span class="panel-title-serif">Issue Client API Key</span>
             <button class="icon-btn sm" onclick="closeModal('generateKeyModal')" aria-label="Close">
                 <svg class="icon-sm"><use href="#sprite-close"></use></svg>
             </button>
         </div>
         <div class="modal-body">
             <div class="form-row">
-                <label for="newKeyName">Bearer Title</label>
-                <input type="text" id="newKeyName" class="term-input full" placeholder="e.g. Desktop Envoy">
+                <label for="newKeyName">Key Label</label>
+                <input type="text" id="newKeyName" class="term-input full" placeholder="e.g. Claude Code Workstation">
             </div>
             <div class="form-row-inline">
                 <div>
-                    <label for="newKeyExpiry">Expiry (optional)</label>
+                    <label for="newKeyExpiry">Expires (optional)</label>
                     <input type="date" id="newKeyExpiry" class="term-input">
                 </div>
                 <div>
-                    <label for="newKeyQuota">Allowance (dispatches)</label>
-                    <input type="number" id="newKeyQuota" class="term-input" placeholder="Unbounded" min="1">
+                    <label for="newKeyQuota">Quota (requests)</label>
+                    <input type="number" id="newKeyQuota" class="term-input" placeholder="Unlimited" min="1">
                 </div>
                 <div>
-                    <label for="newKeyPeriod">Cadence Window</label>
+                    <label for="newKeyPeriod">Quota Window</label>
                     <select id="newKeyPeriod" class="term-select">
-                        <option value="">Unbounded</option>
-                        <option value="day">Per Diem</option>
+                        <option value="">Lifetime / None</option>
+                        <option value="day">Per Day</option>
                         <option value="week">Per Week</option>
                         <option value="month">Per Month</option>
                     </select>
                 </div>
             </div>
             <div class="form-row">
-                <label>Permitted Tiers <span class="muted">(unmarked = all tiers)</span></label>
+                <label>Allowed Combos <span class="muted">(unmarked = all combos &amp; models)</span></label>
                 <div id="newKeyTiersWrap" class="tier-checkbox-grid">
-                    <span class="muted">Consulting tiers...</span>
+                    <span class="muted">Loading combos...</span>
                 </div>
             </div>
             <div class="form-actions">
-                <button class="term-btn full" onclick="generateKey()">Seal &amp; Issue Signet</button>
+                <button class="term-btn full" onclick="generateKey()">Generate API Key</button>
             </div>
         </div>
     </div>
@@ -1321,19 +1679,19 @@
 <div class="modal-overlay" id="revealKeyModal" style="display:none">
     <div class="modal-box">
         <div class="panel-header">
-            <span class="panel-title-serif">Signet Inscribed - Record Immediately</span>
+            <span class="panel-title-serif">API Key Issued - Copy Now</span>
             <button class="icon-btn sm" onclick="closeModal('revealKeyModal')" aria-label="Close">
                 <svg class="icon-sm"><use href="#sprite-close"></use></svg>
             </button>
         </div>
         <div class="modal-body">
             <div class="form-row">
-                <label for="revealedKey">Bearer Credential (disclosed once)</label>
+                <label for="revealedKey">Secret Key (disclosed once)</label>
                 <input type="text" id="revealedKey" class="term-input full mono-key" readonly>
             </div>
-            <p class="muted card-desc">Archive this credential now. Only its cryptographic digest remains in the ledger.</p>
+            <p class="muted card-desc">Save this secret immediately. Only its PBKDF2 hash is stored on disk.</p>
             <div class="form-actions">
-                <button class="term-btn full" onclick="copyRevealedKey()">Copy Credential</button>
+                <button class="term-btn full" onclick="copyRevealedKey()">Copy to Clipboard</button>
             </div>
             <div id="copyStatus" class="status-msg" style="text-align:center"></div>
         </div>
@@ -1344,7 +1702,7 @@
 <div class="modal-overlay" id="confirmModal" style="display:none">
     <div class="modal-box confirm-box">
         <div class="panel-header">
-            <span class="panel-title-serif" id="confirmModalTitle">Confirm Ordinance</span>
+            <span class="panel-title-serif" id="confirmModalTitle">Confirm Action</span>
             <button class="icon-btn sm" id="confirmModalClose" type="button" aria-label="Close">
                 <svg class="icon-sm"><use href="#sprite-close"></use></svg>
             </button>
@@ -1352,7 +1710,7 @@
         <div class="modal-body">
             <p id="confirmModalMsg" class="confirm-msg"></p>
             <div class="form-actions confirm-actions">
-                <button class="term-btn muted-btn" id="confirmModalCancel" type="button">Withdraw</button>
+                <button class="term-btn muted-btn" id="confirmModalCancel" type="button">Cancel</button>
                 <button class="term-btn" id="confirmModalOk" type="button">Confirm</button>
             </div>
         </div>
@@ -1362,6 +1720,6 @@
 <!-- Non-blocking Toast Notification Stack -->
 <div class="toast-stack" id="toastStack" aria-live="polite"></div>
 
-<script src="/static/app.js?v=10.0.0"></script>
+<script src="/static/app.js?v=10.1.0"></script>
 </body>
 </html>

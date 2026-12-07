@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import aclosing
 import json
 import logging
+import random
 import time
 import uuid
 from typing import Any, AsyncGenerator
@@ -12,6 +14,8 @@ from typing import Any, AsyncGenerator
 import httpx
 
 from . import database as db
+from . import pricing
+from . import tokenizer
 from .config import get_config, resolve_tier, resolve_direct_alias, get_provider_config, get_passthrough_config, resolve_user_agent, resolve_headers
 from .sanitizer import sanitize_for_model, auto_strip_on_400
 from .responses_translator import (
@@ -217,6 +221,8 @@ async def _forward_to_provider(
         body["_shim_active"] = True
 
     is_stream_req = body.get("stream", False)
+    if is_stream_req and provider_cfg.get("type", "openai") == "openai" and "stream_options" not in body:
+        body["stream_options"] = {"include_usage": True}
 
     # ── GPT Responses API: reactive, not preemptive ──��───────────
     # We always try /chat/completions first.  Pool proxies (New API,
@@ -589,10 +595,384 @@ async def _retry_with_backoff(
     return last
 
 
+_tier_rr_indices: dict[str, int] = {}
+_prov_latency_cache: dict[str, Any] = {"ts": 0.0, "map": {}}
+
+
+async def _order_candidates_by_strategy(
+    tier_name: str,
+    strategy: str,
+    candidates: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Order combo/tier candidates according to OmniRoute routing strategy."""
+    if len(candidates) <= 1:
+        return list(candidates)
+    strat = (strategy or "fallback").lower().replace("-", "_")
+    items = list(candidates)
+
+    if strat == "round_robin":
+        idx = _tier_rr_indices.get(tier_name, 0) % len(items)
+        _tier_rr_indices[tier_name] = idx + 1
+        return items[idx:] + items[:idx]
+
+    if strat == "random":
+        random.shuffle(items)
+        return items
+
+    if strat == "cost_optimized":
+        def _cost_key(c: dict[str, Any]) -> float:
+            in_p, out_p, _ = pricing.resolve_model_pricing(c.get("provider", ""), c.get("model", ""))
+            return in_p + out_p
+        return sorted(items, key=_cost_key)
+
+    if strat == "least_latency":
+        now = time.monotonic()
+        if now - _prov_latency_cache["ts"] > 15.0:
+            try:
+                pstats = await db.get_provider_stats("24h")
+                _prov_latency_cache["map"] = {
+                    p["provider"]: (p["avg_latency_ms"] if p["avg_latency_ms"] > 0 else 999999)
+                    for p in pstats
+                }
+                _prov_latency_cache["ts"] = now
+            except Exception:
+                pass
+        lmap = _prov_latency_cache["map"]
+        return sorted(items, key=lambda c: lmap.get(c.get("provider", ""), 500000))
+
+    return items
+
+
+def _parse_sse_data_json(line: str) -> dict[str, Any] | None:
+    s = line.strip()
+    if not s.startswith("data:"):
+        return None
+    data_str = s[5:].strip()
+    if not data_str or data_str == "[DONE]":
+        return None
+    try:
+        parsed = json.loads(data_str)
+        return parsed if isinstance(parsed, dict) else None
+    except (json.JSONDecodeError, ValueError):
+        return None
+
+
+async def _meter_and_yield_success(
+    *,
+    is_stream: bool,
+    response: Any,
+    incoming_payload: dict[str, Any],
+    request_id: str,
+    incoming_model: str,
+    prov_name: str,
+    model_name: str,
+    tier_name: str,
+    start_time: float,
+    header_latency_ms: int,
+    strip_log: list[str],
+    retried: bool = False,
+    api_key_prefix: str | None = None,
+    attempted: list[dict[str, Any]] | None = None,
+) -> AsyncGenerator[tuple[str, Any], None]:
+    """Unified streaming & non-streaming metering pipeline (primary + 400-retry paths)."""
+    req_snapshot = tokenizer.build_request_snapshot(incoming_payload)
+    trace_json = json.dumps(attempted) if attempted else None
+
+    if is_stream and isinstance(response, _STREAM_ADAPTER_TYPES):
+        collected_pt = 0
+        collected_ct = 0
+        collected_cached = 0
+        collected_reasoning = 0
+        ttft_ms: int | None = None
+        acc_content: list[str] = []
+        acc_reasoning: list[str] = []
+        acc_tools: dict[int, dict[str, str]] = {}
+        midstream_err_msg: str | None = None
+        midstream_err_code: int = 502
+        buffer = ""
+        completed_normally = False
+
+        def _inspect_sse_block(block: str):
+            nonlocal collected_pt, collected_ct, collected_cached, collected_reasoning
+            nonlocal ttft_ms, midstream_err_msg, midstream_err_code
+            for raw_line in block.split("\n"):
+                evt = _parse_sse_data_json(raw_line)
+                if not evt:
+                    continue
+                if "error" in evt and evt["error"]:
+                    err_obj = evt["error"]
+                    if isinstance(err_obj, dict):
+                        midstream_err_msg = str(err_obj.get("message") or err_obj)
+                        raw_c = err_obj.get("code") or err_obj.get("status")
+                        if isinstance(raw_c, int) and 400 <= raw_c < 600:
+                            midstream_err_code = raw_c
+                    else:
+                        midstream_err_msg = str(err_obj)
+                    continue
+
+                pt, ct, cached, reas = tokenizer.extract_usage_universal(evt)
+                if pt > 0:
+                    collected_pt = pt
+                if ct > 0:
+                    collected_ct = ct
+                if cached > 0:
+                    collected_cached = cached
+                if reas > 0:
+                    collected_reasoning = reas
+
+                choices = evt.get("choices")
+                if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                    delta = choices[0].get("delta") or {}
+                    if isinstance(delta, dict):
+                        c_piece = delta.get("content")
+                        r_piece = delta.get("reasoning_content") or delta.get("reasoning")
+                        t_list = delta.get("tool_calls")
+                        if (c_piece or r_piece or t_list) and ttft_ms is None:
+                            ttft_ms = int((time.monotonic() - start_time) * 1000)
+                        if isinstance(c_piece, str) and c_piece:
+                            acc_content.append(c_piece)
+                        if isinstance(r_piece, str) and r_piece:
+                            acc_reasoning.append(r_piece)
+                        if isinstance(t_list, list):
+                            for tc in t_list:
+                                if not isinstance(tc, dict):
+                                    continue
+                                idx = int(tc.get("index") or 0)
+                                slot = acc_tools.setdefault(idx, {"name": "", "arguments": ""})
+                                fn = tc.get("function") or {}
+                                if fn.get("name"):
+                                    slot["name"] += str(fn["name"])
+                                if fn.get("arguments"):
+                                    slot["arguments"] += str(fn["arguments"])
+
+        try:
+            async for raw in response.aiter_bytes():
+                if not raw:
+                    continue
+                chunk_str = raw.decode("utf-8", errors="replace")
+                buffer += chunk_str.replace("\r\n", "\n")
+                while "\n\n" in buffer:
+                    event_block, buffer = buffer.split("\n\n", 1)
+                    _inspect_sse_block(event_block)
+                yield ("chunk", chunk_str)
+            # Flush any trailing EOF lines without a final \n\n delimiter
+            if buffer.strip():
+                _inspect_sse_block(buffer)
+                buffer = ""
+            completed_normally = True
+        finally:
+            await response.aclose()
+            if not completed_normally:
+                if buffer.strip():
+                    _inspect_sse_block(buffer)
+                    buffer = ""
+                # Gate G6: Client disconnected / aborted mid-stream -> log partial tokens as 499!
+                joined_c = "".join(acc_content)
+                joined_r = "".join(acc_reasoning)
+                t_list_built = [{"function": v} for _, v in sorted(acc_tools.items())]
+                if joined_c or joined_r or t_list_built or collected_ct > 0:
+                    est_flag = False
+                    if collected_pt <= 0:
+                        collected_pt = tokenizer.estimate_request_tokens(incoming_payload)
+                        est_flag = True
+                    if collected_ct <= 0:
+                        collected_ct = tokenizer.estimate_completion_tokens(joined_c, joined_r, t_list_built)
+                        est_flag = True
+                    abort_lat = int((time.monotonic() - start_time) * 1000)
+                    abort_cost = pricing.compute_cost(prov_name, model_name, collected_pt, collected_ct, collected_cached)
+                    excerpt = (joined_c or (f"[thinking] {joined_r}" if joined_r else "[tool_calls]"))[:1800]
+                    await db.log_request(
+                        request_id=request_id,
+                        incoming_model=incoming_model,
+                        resolved_provider=prov_name,
+                        resolved_model=model_name,
+                        tier=tier_name,
+                        status_code=499,
+                        latency_ms=abort_lat,
+                        ttft_ms=ttft_ms or header_latency_ms,
+                        prompt_tokens=collected_pt,
+                        completion_tokens=collected_ct,
+                        cached_tokens=collected_cached,
+                        reasoning_tokens=collected_reasoning,
+                        tokens_estimated=est_flag,
+                        cost=abort_cost,
+                        error="Client aborted stream (499)",
+                        request_body=req_snapshot,
+                        response_excerpt=excerpt,
+                        retried=retried,
+                        stripped_params=",".join(strip_log) if strip_log else None,
+                        api_key_prefix=api_key_prefix,
+                        attempt_trace=trace_json,
+                    )
+
+        total_latency_ms = int((time.monotonic() - start_time) * 1000)
+        joined_content = "".join(acc_content)
+        joined_reasoning = "".join(acc_reasoning)
+        built_tools = [{"function": v} for _, v in sorted(acc_tools.items())]
+        has_output = bool(joined_content or joined_reasoning or built_tools)
+
+        # Gate G5: Mid-stream error with zero generated output -> record real error, not 200 OK!
+        if midstream_err_msg and not has_output:
+            await db.update_provider_health(prov_name, success=False, error=midstream_err_msg, count_request=True)
+            row_id = await db.log_request(
+                request_id=request_id,
+                incoming_model=incoming_model,
+                resolved_provider=prov_name,
+                resolved_model=model_name,
+                tier=tier_name,
+                status_code=midstream_err_code,
+                latency_ms=total_latency_ms,
+                ttft_ms=None,
+                prompt_tokens=0,
+                completion_tokens=0,
+                cost=0.0,
+                error=midstream_err_msg[:500],
+                request_body=req_snapshot,
+                retried=retried,
+                stripped_params=",".join(strip_log) if strip_log else None,
+                api_key_prefix=api_key_prefix,
+                attempt_trace=trace_json,
+            )
+            yield ("error", {"id": row_id, "code": midstream_err_code, "message": midstream_err_msg})
+            return
+
+        await db.update_provider_health(prov_name, success=True, count_request=True)
+        tokens_estimated = False
+        if collected_pt <= 0:
+            collected_pt = tokenizer.estimate_request_tokens(incoming_payload)
+            tokens_estimated = True
+        if collected_ct <= 0 and has_output:
+            collected_ct = tokenizer.estimate_completion_tokens(joined_content, joined_reasoning, built_tools)
+            tokens_estimated = True
+
+        excerpt_parts: list[str] = []
+        if joined_content.strip():
+            excerpt_parts.append(joined_content.strip())
+        for tc in built_tools[:4]:
+            fn = tc["function"]
+            excerpt_parts.append(f"[tool_call: {fn['name']}({fn['arguments'][:220]})]")
+        if not excerpt_parts and joined_reasoning.strip():
+            excerpt_parts.append(f"[thinking] {joined_reasoning.strip()}")
+        excerpt_str = "\n".join(excerpt_parts)[:1800] if excerpt_parts else None
+
+        cost = pricing.compute_cost(prov_name, model_name, collected_pt, collected_ct, collected_cached)
+        final_ttft = ttft_ms if ttft_ms is not None else header_latency_ms
+
+        row_id = await db.log_request(
+            request_id=request_id,
+            incoming_model=incoming_model,
+            resolved_provider=prov_name,
+            resolved_model=model_name,
+            tier=tier_name,
+            status_code=200,
+            latency_ms=total_latency_ms,
+            ttft_ms=final_ttft,
+            prompt_tokens=collected_pt,
+            completion_tokens=collected_ct,
+            cached_tokens=collected_cached,
+            reasoning_tokens=collected_reasoning,
+            tokens_estimated=tokens_estimated,
+            cost=cost,
+            request_body=req_snapshot,
+            response_excerpt=excerpt_str,
+            retried=retried,
+            stripped_params=",".join(strip_log) if strip_log else None,
+            api_key_prefix=api_key_prefix,
+            attempt_trace=trace_json,
+        )
+        yield ("done", {
+            "id": row_id,
+            "request_id": request_id,
+            "provider": prov_name,
+            "model": model_name,
+            "tier": tier_name,
+            "latency_ms": total_latency_ms,
+            "ttft_ms": final_ttft,
+            "cost": cost,
+            "prompt_tokens": collected_pt,
+            "completion_tokens": collected_ct,
+            "cached_tokens": collected_cached,
+            "reasoning_tokens": collected_reasoning,
+            "tokens_estimated": tokens_estimated,
+            "retried": retried,
+            "stripped_params": strip_log,
+        })
+        return
+
+    if isinstance(response, (httpx.Response, _JsonResponseProxy)):
+        try:
+            data = response.json()
+        except (json.JSONDecodeError, ValueError):
+            data = {
+                "choices": [{
+                    "message": {"content": "[non-JSON response from provider]"},
+                    "finish_reason": "stop",
+                }],
+                "usage": {},
+            }
+
+        await db.update_provider_health(prov_name, success=True, count_request=True)
+        pt, ct, cached, reas = tokenizer.extract_usage_universal(data)
+        tokens_estimated = False
+        if pt <= 0:
+            pt = tokenizer.estimate_request_tokens(incoming_payload)
+            tokens_estimated = True
+        excerpt_str = tokenizer.extract_completion_excerpt(data)
+        if ct <= 0 and excerpt_str:
+            ct = tokenizer.count_text_tokens(excerpt_str)
+            tokens_estimated = True
+
+        total_latency_ms = int((time.monotonic() - start_time) * 1000)
+        cost = pricing.compute_cost(prov_name, model_name, pt, ct, cached)
+
+        yield ("response", data)
+
+        row_id = await db.log_request(
+            request_id=request_id,
+            incoming_model=incoming_model,
+            resolved_provider=prov_name,
+            resolved_model=model_name,
+            tier=tier_name,
+            status_code=200,
+            latency_ms=total_latency_ms,
+            ttft_ms=header_latency_ms,
+            prompt_tokens=pt,
+            completion_tokens=ct,
+            cached_tokens=cached,
+            reasoning_tokens=reas,
+            tokens_estimated=tokens_estimated,
+            cost=cost,
+            request_body=req_snapshot,
+            response_excerpt=excerpt_str,
+            retried=retried,
+            stripped_params=",".join(strip_log) if strip_log else None,
+            api_key_prefix=api_key_prefix,
+            attempt_trace=trace_json,
+        )
+        yield ("done", {
+            "id": row_id,
+            "request_id": request_id,
+            "provider": prov_name,
+            "model": model_name,
+            "tier": tier_name,
+            "latency_ms": total_latency_ms,
+            "ttft_ms": header_latency_ms,
+            "cost": cost,
+            "prompt_tokens": pt,
+            "completion_tokens": ct,
+            "cached_tokens": cached,
+            "reasoning_tokens": reas,
+            "tokens_estimated": tokens_estimated,
+            "retried": retried,
+            "stripped_params": strip_log,
+        })
+
+
 async def route_request(
     incoming_payload: dict[str, Any],
     client: httpx.AsyncClient,
     incoming_user_agent: str | None = None,
+    api_key_prefix: str | None = None,
 ) -> AsyncGenerator[tuple[str, Any], None]:
     """Main routing logic. Yields SSE chunks for streaming, or final response.
     
@@ -639,9 +1019,11 @@ async def route_request(
         tier_result = resolve_tier(incoming_model)
         if tier_result:
             tier_name, tier_cfg = tier_result
-            candidates = tier_cfg.get("models", [])
             strategy = tier_cfg.get("strategy", "fallback")
-            yield ("status", {"phase": "resolved", "tier": tier_name, "candidates": len(candidates)})
+            candidates = await _order_candidates_by_strategy(
+                tier_name, strategy, tier_cfg.get("models", [])
+            )
+            yield ("status", {"phase": "resolved", "tier": tier_name, "strategy": strategy, "candidates": len(candidates)})
         else:
             # Passthrough — model is not a tier name or alias
             tier_name = "passthrough"
@@ -757,138 +1139,28 @@ async def route_request(
                 incoming_user_agent=incoming_user_agent,
             )
 
-        latency_ms = int((time.monotonic() - start_time) * 1000)
+        header_latency_ms = int((time.monotonic() - start_time) * 1000)
 
         if status == 200:
-            # ── Success ────────────────────────────────────────────
-            await db.update_provider_health(prov_name, success=True)
-
-            if is_stream and isinstance(response, _STREAM_ADAPTER_TYPES):
-                # Stream SSE chunks back to client using aiter_bytes for raw
-                # byte-perfect forwarding. aiter_lines() drops empty lines
-                # (SSE event delimiters) and decodes inconsistently, which
-                # caused chunks to be lost on providers like kiro that emit
-                # many small reasoning_content deltas.
-                collected_prompt_tokens = 0
-                collected_completion_tokens = 0
-                buffer = ""
-                try:
-                    async for raw in response.aiter_bytes():
-                        if not raw:
-                            continue
-                        chunk_str = raw.decode("utf-8", errors="replace")
-                        # Forward bytes as-is to preserve SSE framing exactly
-                        yield ("chunk", chunk_str)
-                        # Accumulate for usage parsing (split on event boundaries)
-                        buffer += chunk_str
-                        while "\n\n" in buffer:
-                            event, buffer = buffer.split("\n\n", 1)
-                            for line in event.split("\n"):
-                                if not line.startswith("data: "):
-                                    continue
-                                data_str = line[6:]
-                                if "[DONE]" in data_str:
-                                    continue
-                                try:
-                                    chunk_data = json.loads(data_str)
-                                    usage = chunk_data.get("usage") or {}
-                                    # Pool proxies (harvest + paid) embed usage inside
-                                    # choices[0].delta.usage rather than at root level.
-                                    # Check there as a fallback so token counts are
-                                    # captured regardless of which upstream format is used.
-                                    if not usage:
-                                        choices = chunk_data.get("choices") or []
-                                        if choices:
-                                            delta = choices[0].get("delta") or {}
-                                            usage = delta.get("usage") or {}
-                                    pt = usage.get("prompt_tokens") or usage.get("input_tokens")
-                                    ct = usage.get("completion_tokens") or usage.get("output_tokens")
-                                    if pt is not None:
-                                        collected_prompt_tokens = pt
-                                    if ct is not None:
-                                        collected_completion_tokens = ct
-                                except json.JSONDecodeError:
-                                    pass
-                finally:
-                    # Ensure the streaming response is always closed, even on
-                    # client disconnect (GeneratorExit) or exceptions.
-                    await response.aclose()
-
-                # Log to DB BEFORE yielding "done" so the frontend refresh sees fresh data
-                model_cfg = prov_cfg.get("models", {}).get(model_name, {})
-                cost = (collected_prompt_tokens / 1000) * model_cfg.get("cost_per_1k_input", 0) + \
-                       (collected_completion_tokens / 1000) * model_cfg.get("cost_per_1k_output", 0)
-                await db.log_request(
-                    request_id=request_id,
-                    incoming_model=incoming_model,
-                    resolved_provider=prov_name,
-                    resolved_model=model_name,
-                    tier=tier_name,
-                    status_code=200,
-                    latency_ms=latency_ms,
-                    prompt_tokens=collected_prompt_tokens,
-                    completion_tokens=collected_completion_tokens,
-                    cost=round(cost, 6),
-                    request_body=json.dumps(incoming_payload)[:5000],
-                    stripped_params=",".join(strip_log) if strip_log else None,
-                )
-
-                yield ("done", {
-                    "request_id": request_id,
-                    "provider": prov_name,
-                    "model": model_name,
-                    "tier": tier_name,
-                    "latency_ms": latency_ms,
-                    "cost": round(cost, 6),
-                    "prompt_tokens": collected_prompt_tokens,
-                    "completion_tokens": collected_completion_tokens,
-                    "stripped_params": strip_log,
-                })
-            elif isinstance(response, (httpx.Response, _JsonResponseProxy)):
-                try:
-                    data = response.json()
-                except (json.JSONDecodeError, ValueError):
-                    data = {
-                        "choices": [{
-                            "message": {"content": "[non-JSON response from provider]"},
-                            "finish_reason": "stop",
-                        }],
-                        "usage": {},
-                    }
-                usage = data.get("usage", {})
-                prompt_tokens = usage.get("prompt_tokens", 0)
-                completion_tokens = usage.get("completion_tokens", 0)
-                model_cfg = prov_cfg.get("models", {}).get(model_name, {})
-                cost = (prompt_tokens / 1000) * model_cfg.get("cost_per_1k_input", 0) + \
-                       (completion_tokens / 1000) * model_cfg.get("cost_per_1k_output", 0)
-
-                yield ("response", data)
-
-                await db.log_request(
-                    request_id=request_id,
-                    incoming_model=incoming_model,
-                    resolved_provider=prov_name,
-                    resolved_model=model_name,
-                    tier=tier_name,
-                    status_code=200,
-                    latency_ms=latency_ms,
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    cost=round(cost, 6),
-                    request_body=json.dumps(incoming_payload)[:5000],
-                    stripped_params=",".join(strip_log) if strip_log else None,
-                )
-
-                yield ("done", {
-                    "request_id": request_id,
-                    "provider": prov_name,
-                    "model": model_name,
-                    "tier": tier_name,
-                    "latency_ms": latency_ms,
-                    "cost": round(cost, 6),
-                    "stripped_params": strip_log,
-                })
-            return  # Success — stop trying
+            async with aclosing(_meter_and_yield_success(
+                is_stream=is_stream,
+                response=response,
+                incoming_payload=incoming_payload,
+                request_id=request_id,
+                incoming_model=incoming_model,
+                prov_name=prov_name,
+                model_name=model_name,
+                tier_name=tier_name,
+                start_time=start_time,
+                header_latency_ms=header_latency_ms,
+                strip_log=strip_log,
+                retried=False,
+                api_key_prefix=api_key_prefix,
+                attempted=attempted if attempted else None,
+            )) as mgen:
+                async for ev in mgen:
+                    yield ev
+            return  # Success (or mid-stream error logged) — stop trying
 
         # ── Failure ────────────────────────────────────────────────
         last_error = error
@@ -899,7 +1171,7 @@ async def route_request(
             "error": error[:200],
             "stripped": strip_log,
         })
-        await db.update_provider_health(prov_name, success=False, error=error)
+        await db.update_provider_health(prov_name, success=False, error=error, count_request=True)
         yield ("status", {"phase": "failed", "provider": prov_name, "status": status, "error": error[:200]})
         # Fire webhook if provider just got quarantined
         try:
@@ -918,62 +1190,59 @@ async def route_request(
             stripped_payload, auto_stripped = auto_strip_on_400(incoming_payload)
             if auto_stripped:
                 yield ("status", {"phase": "retry_strip", "stripped": auto_stripped, "provider": prov_name})
-                strip_log_2: list[str] = []
+                strip_log_2: list[str] = list(auto_stripped)
                 status2, response2, error2 = await _forward_to_provider(
                     client, prov_name, prov_cfg, model_name,
                     stripped_payload, strip_applied=strip_log_2,
                     api_key_override=api_key_override,
+                    api_keys_override=api_keys_override,
                     incoming_user_agent=incoming_user_agent,
                 )
                 if status2 == 200:
-                    await db.update_provider_health(prov_name, success=True)
-                    latency_ms2 = int((time.monotonic() - start_time) * 1000)
-                    if is_stream and isinstance(response2, _STREAM_ADAPTER_TYPES):
-                        try:
-                            async for raw in response2.aiter_bytes():
-                                if raw:
-                                    yield ("chunk", raw.decode("utf-8", errors="replace"))
-                        finally:
-                            await response2.aclose()
-                    elif isinstance(response2, (httpx.Response, _JsonResponseProxy)):
-                        yield ("response", response2.json())
-
-                    yield ("done", {
-                        "request_id": request_id,
-                        "provider": prov_name,
-                        "model": model_name,
-                        "tier": tier_name,
-                        "latency_ms": latency_ms2,
-                        "retried": True,
-                        "stripped_params": strip_log_2,
-                    })
-                    await db.log_request(
+                    header_lat_2 = int((time.monotonic() - start_time) * 1000)
+                    async with aclosing(_meter_and_yield_success(
+                        is_stream=is_stream,
+                        response=response2,
+                        incoming_payload=stripped_payload,
                         request_id=request_id,
                         incoming_model=incoming_model,
-                        resolved_provider=prov_name,
-                        resolved_model=model_name,
-                        tier=tier_name,
-                        status_code=200,
-                        latency_ms=latency_ms2,
+                        prov_name=prov_name,
+                        model_name=model_name,
+                        tier_name=tier_name,
+                        start_time=start_time,
+                        header_latency_ms=header_lat_2,
+                        strip_log=strip_log_2,
                         retried=True,
-                        stripped_params=",".join(strip_log_2) if strip_log_2 else None,
-                    )
+                        api_key_prefix=api_key_prefix,
+                        attempted=attempted,
+                    )) as mgen2:
+                        async for ev in mgen2:
+                            yield ev
                     return
                 else:
                     yield ("status", {"phase": "retry_failed", "status": status2, "error": error2[:200]})
-                # Propagate stripped payload to remaining candidates
                 incoming_payload = stripped_payload
 
     # ── All providers exhausted ────────────────────────────────────
+    total_fail_ms = int((time.monotonic() - start_time) * 1000)
+    last_prov = attempted[-1]["provider"] if attempted else ""
+    last_mod = attempted[-1]["model"] if attempted else ""
+    row_id = await db.log_request(
+        request_id=request_id,
+        incoming_model=incoming_model,
+        resolved_provider=last_prov,
+        resolved_model=last_mod,
+        tier=tier_name,
+        status_code=502,
+        latency_ms=total_fail_ms,
+        error=last_error[:500],
+        request_body=tokenizer.build_request_snapshot(incoming_payload),
+        api_key_prefix=api_key_prefix,
+        attempt_trace=json.dumps(attempted) if attempted else None,
+    )
     yield ("error", {
+        "id": row_id,
         "code": 502,
         "message": f"All providers failed. Last error: {last_error}",
         "attempted": attempted,
     })
-    await db.log_request(
-        request_id=request_id,
-        incoming_model=incoming_model,
-        tier=tier_name,
-        status_code=502,
-        error=last_error[:500],
-    )

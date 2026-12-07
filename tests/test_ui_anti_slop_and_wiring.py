@@ -19,36 +19,67 @@ BANNED_EMOJIS = (
 )
 
 
-def test_self_hosted_noble_fonts_present_and_declared():
+def test_self_hosted_distinctive_fonts_present_and_zero_jetbrains():
     fonts = STATIC / "fonts"
     for fname in (
-        "CormorantGaramond.ttf",
-        "CormorantGaramond-Italic.ttf",
-        "PlusJakartaSans.ttf",
-        "JetBrainsMono-Regular.woff2",
-        "JetBrainsMono-Bold.woff2",
+        "BricolageGrotesque-Regular.woff2",
+        "BricolageGrotesque-SemiBold.woff2",
+        "BricolageGrotesque-Bold.woff2",
+        "MonaspaceKrypton-Regular.woff2",
+        "MonaspaceKrypton-Bold.woff2",
     ):
         assert (fonts / fname).is_file(), f"Missing self-hosted font: {fname}"
+    assert not list(fonts.glob("JetBrains*")), "Generic JetBrains Mono binaries must be removed"
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    assert "Cormorant Garamond" in css and "Plus Jakarta Sans" in css and "JetBrains Mono" in css
+    assert "Bricolage Grotesque" in css and "Monaspace Krypton" in css
+    assert "jetbrains" not in css.lower(), "JetBrains Mono must not be referenced in style.css"
     assert "#00e87b" not in css.lower() and "#00ff88" not in css.lower()
     assert "body::after" not in css, "Fullscreen CRT scanline overlay must be removed"
 
 
 def test_typographic_role_uniformity():
-    """Enforce strict 3-role font assignment: Serif=headings, Sans=UI/forms, Mono=numbers/IDs."""
+    """Enforce strict 2-role font assignment: Bricolage Grotesque=UI/headings/forms, Monaspace Krypton=numbers/IDs/telemetry."""
     css = (STATIC / "style.css").read_text(encoding="utf-8")
-    # 1. All numerical readouts (.stat-value, .hud-score, td.num) must use --font-mono
-    for sel in (r"\.stat-value\s*\{[^}]*\}", r"\.hud-score\s*\{[^}]*\}", r"\.term-table td\.num\s*\{[^}]*\}"):
+    # 1. All numerical/telemetry readouts (.stat-value, td.num, code/pre/kbd) must use --font-mono (Monaspace Krypton)
+    for sel in (r"\.stat-value\s*\{[^}]*\}", r"\.term-table td\.num\s*\{[^}]*\}", r"code,\s*pre[^{]*\{[^}]*\}"):
         m = re.search(sel, css)
-        assert m and "var(--font-mono)" in m.group(0), f"Numeric selector {sel} must use --font-mono"
+        assert m and "var(--font-mono)" in m.group(0), f"Numeric/code selector {sel} must use --font-mono"
     # 2. Form inputs & selects must share --font-ui (no mixed mono input vs sans dropdown)
     m_in = re.search(r"\.term-input,\s*\.term-select,\s*\.login-input\s*\{[^}]*\}", css)
     assert m_in and "var(--font-ui)" in m_in.group(0), "Form controls must uniformly use --font-ui"
-    # 3. Structural titles (.status-hero h1, .page-toolbar h2, .panel-title-serif) must use --font-serif
-    for sel in (r"\.status-hero h1\s*\{[^}]*\}", r"\.page-toolbar h2\s*\{[^}]*\}", r"\.panel-title-serif[^{]*\{[^}]*\}"):
+    # 3. Structural headings (.workspace-head h1, .panel-title-serif) must use --font-ui
+    for sel in (r"\.workspace-head h1\s*\{[^}]*\}", r"\.panel-title-serif[^{]*\{[^}]*\}"):
         m = re.search(sel, css)
-        assert m and "var(--font-serif)" in m.group(0), f"Title selector {sel} must use --font-serif"
+        assert m and "var(--font-ui)" in m.group(0), f"Title selector {sel} must use --font-ui"
+
+
+def test_v10_omniroute_structural_ia_and_tabbed_settings():
+    """Verify v10 structural IA: 6-tab Settings, Slide-Over Request Drawer, Playground, SVG Chart, Ctrl+K Palette."""
+    html_raw = (STATIC / "index.html").read_text(encoding="utf-8")
+    js_raw = (STATIC / "app.js").read_text(encoding="utf-8")
+    for required_id in (
+        "timeseriesStage",
+        "requestDrawer",
+        "cmdkModal",
+        "page-playground",
+        "stab-general",
+        "stab-keys",
+        "stab-routing",
+        "stab-resilience",
+        "stab-webhooks",
+        "stab-config",
+    ):
+        assert f'id="{required_id}"' in html_raw, f"Missing v10 structural container #{required_id}"
+    for fn in (
+        "renderTimeseriesSVG",
+        "openRequestDrawer",
+        "sendPlaygroundPrompt",
+        "stopPlaygroundStream",
+        "switchSettingsTab",
+        "openCommandPalette",
+        "testProviderConnection",
+    ):
+        assert f"function {fn}(" in js_raw, f"Missing v10 JS controller {fn}()"
 
 
 def test_anti_slop_zero_em_dashes_and_zero_banned_emojis():

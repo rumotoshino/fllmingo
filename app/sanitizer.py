@@ -95,7 +95,15 @@ def auto_strip_on_400(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str
     from .config import get_config
 
     cfg = get_config()
-    auto_strip = cfg.get("routing", {}).get("auto_strip_on_400", [
-        "reasoning_effort", "service_tier", "think", "reasoning",
+    configured = cfg.get("routing", {}).get("auto_strip_on_400", [
+        "reasoning_effort", "service_tier", "think", "reasoning", "stream_options",
     ])
+    # Gate G8: Always union configured list with think/reasoning/stream_options so
+    # an explicit config.yaml list never prevents stripping injected stream_options.
+    seen: set[str] = set()
+    auto_strip: list[str] = []
+    for k in [*configured, "reasoning_effort", "service_tier", "think", "reasoning", "stream_options"]:
+        if k not in seen:
+            seen.add(k)
+            auto_strip.append(k)
     return strip_params(payload, auto_strip)

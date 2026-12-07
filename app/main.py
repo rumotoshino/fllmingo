@@ -474,6 +474,21 @@ async def api_update_content_filter_bypass(request: Request):
 #  OpenAI-compatible API
 # ═══════════════════════════════════════════════════════════════════
 
+def _enforce_key_tier_scope(request: Request, requested_model: str):
+    """Enforce API key allowed_tiers scope when present on request.state."""
+    allowed = getattr(getattr(request, "state", None), "allowed_tiers", None)
+    if not allowed:
+        return
+    from .config import resolve_tier
+    resolved = resolve_tier(requested_model)
+    target_tier = resolved[0] if resolved else requested_model
+    if target_tier not in allowed:
+        raise HTTPException(
+            403,
+            f"API key is restricted to tiers {allowed} (requested '{requested_model}')",
+        )
+
+
 @app.post("/v1/chat/completions")
 async def chat_completions(request: Request, _=Depends(verify_auth)):
     """Main proxy endpoint — OpenAI-compatible."""
@@ -481,6 +496,8 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
         raise HTTPException(503, "Server not ready")
 
     body = await request.json()
+    _enforce_key_tier_scope(request, str(body.get("model") or ""))
+    key_prefix = getattr(getattr(request, "state", None), "api_key_prefix", None)
     req_ua = request.headers.get("user-agent") or request.headers.get("x-user-agent")
 
     # GPT/OpenAI models reject SOME params on /v1/chat/completions
@@ -507,6 +524,7 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
             _norm = _REASONING_EFFORT_NORM.get(str(_re).lower(), "medium")
             logger.info(f"Normalizing reasoning_effort {_re!r} → {_norm!r}")
             body["reasoning_effort"] = _norm
+
     # Strip empty tool_calls from assistant messages — DeepSeek and other
     # strict upstreams reject messages[N].tool_calls=[] with HTTP 400.
     from .sanitizer import strip_empty_tool_calls
@@ -519,7 +537,7 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
     if is_stream:
         async def stream_generator():
             try:
-                async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua):
+                async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua, api_key_prefix=key_prefix):
                     # Broadcast to WebSocket subscribers
                     await _broadcast_ws(event_type, data)
                     if event_type == "chunk":
@@ -529,9 +547,6 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
                     elif event_type == "error":
                         yield f"data: {json.dumps({'error': data})}\n\n"
             except Exception as stream_err:
-                # StreamConsumed / httpx errors when upstream errors mid-stream
-                # — yield a clean error chunk so the client sees a message instead
-                # of an empty SSE stream.
                 logger.error("stream_generator error: %s", stream_err)
                 yield f"data: {json.dumps({'error': {'message': str(stream_err), 'type': 'stream_error'}})}\n\n"
                 yield "data: [DONE]\n\n"
@@ -547,7 +562,7 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
     else:
         async def collect_response():
             final_data = None
-            async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua):
+            async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua, api_key_prefix=key_prefix):
                 await _broadcast_ws(event_type, data)
                 if event_type == "response":
                     final_data = data
@@ -570,6 +585,8 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
     payload to chat completions and translates the response back.
     """
     body = await request.json()
+    _enforce_key_tier_scope(request, str(body.get("model") or ""))
+    key_prefix = getattr(getattr(request, "state", None), "api_key_prefix", None)
     req_ua = request.headers.get("user-agent") or request.headers.get("x-user-agent")
 
     # ── Translate Responses → Chat Completions ──────────────────────
@@ -711,7 +728,7 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
 
     if is_stream:
         async def stream_generator():
-            async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua):
+            async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua, api_key_prefix=key_prefix):
                 await _broadcast_ws(event_type, data)
                 if event_type == "chunk":
                     # Translate chat-completion chunk to Responses chunk shape
@@ -732,7 +749,7 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
         )
     else:
         final_data = None
-        async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua):
+        async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua, api_key_prefix=key_prefix):
             await _broadcast_ws(event_type, data)
             if event_type == "response":
                 final_data = data
@@ -780,6 +797,8 @@ async def anthropic_messages(request: Request, _=Depends(verify_auth)):
         raise HTTPException(503, "Server not ready")
 
     body = await request.json()
+    _enforce_key_tier_scope(request, str(body.get("model") or ""))
+    key_prefix = getattr(getattr(request, "state", None), "api_key_prefix", None)
     req_ua = request.headers.get("user-agent") or request.headers.get("x-user-agent")
 
     # ── Translate Anthropic → Chat Completions ─────────────────────
@@ -793,7 +812,7 @@ async def anthropic_messages(request: Request, _=Depends(verify_auth)):
 
     if is_stream:
         async def stream_generator():
-            async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua):
+            async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua, api_key_prefix=key_prefix):
                 await _broadcast_ws(event_type, data)
                 if event_type == "chunk":
                     # `data` is the raw SSE text the engine yielded
@@ -825,7 +844,7 @@ async def anthropic_messages(request: Request, _=Depends(verify_auth)):
 
     # ── Non-streaming ─────────────────────────────────────────────
     final_data = None
-    async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua):
+    async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua, api_key_prefix=key_prefix):
         await _broadcast_ws(event_type, data)
         if event_type == "response":
             final_data = data
@@ -854,13 +873,10 @@ async def list_models(_=Depends(verify_auth)):
     models_list = []
     seen_ids = set()
 
-    # Lazy catalog warm — see get_model() for rationale.
-    import time as _time
-    if not _catalog_cache["data"] or (_time.time() - _catalog_cache["ts"]) > 300:
-        try:
-            await api_catalog(refresh=True)
-        except Exception as e:
-            logger.warning("Lazy catalog refresh failed in list_models: %s", e)
+    # Serve warm catalog immediately; only block if cache is completely empty.
+    # When stale, refresh in the background (stale-while-revalidate) so callers
+    # like Hermes WebUI never stall waiting on upstream /v1/models fan-out.
+    await _ensure_catalog_fresh(allow_stale=True)
 
     # 1. Direct aliases — first-class published models
     aliases = cfg.get("routing", {}).get("aliases", {}) or {}
@@ -935,15 +951,9 @@ async def get_model(model_id: str, _=Depends(verify_auth)):
     """
     cfg = get_config()
 
-    # If the catalog cache is empty/stale, warm it once before resolving.
-    # Without this, lookups for bare model ids (e.g. 'glm-5.2') 404 until a
-    # human opens the dashboard catalog tab and triggers a refresh.
-    import time as _time
-    if not _catalog_cache["data"] or (_time.time() - _catalog_cache["ts"]) > 300:
-        try:
-            await api_catalog(refresh=True)
-        except Exception as e:
-            logger.warning("Lazy catalog refresh failed in get_model: %s", e)
+    # Serve warm catalog immediately; only block if cache is completely empty.
+    # Stale caches trigger a single-flight background refresh instead of stalling.
+    await _ensure_catalog_fresh(allow_stale=True)
 
     # 1. Direct aliases
     aliases = cfg.get("routing", {}).get("aliases", {}) or {}
@@ -1053,22 +1063,61 @@ async def api_version():
 
 
 @app.get("/api/status")
-async def api_status():
-    """Dashboard overview stats."""
-    stats = await db.get_daily_stats()
-    providers = await db.get_provider_stats()
+async def api_status(period: str = "today"):
+    """Dashboard overview stats for the selected time horizon."""
+    stats = await db.get_daily_stats(period)
+    providers = await db.get_provider_stats(period)
+    db_diag = await db.get_db_diagnostics()
     cfg = get_config()
+    tiers_meta = {
+        tname: {
+            "strategy": (tcfg or {}).get("strategy", "fallback"),
+            "models": (tcfg or {}).get("models", []),
+        }
+        for tname, tcfg in (cfg.get("tiers") or {}).items()
+    }
     return {
         "stats": stats,
         "providers": providers,
         "tiers": list(cfg.get("tiers", {}).keys()),
+        "tiers_meta": tiers_meta,
+        "db": db_diag,
     }
 
 
+@app.get("/api/stats/timeseries")
+async def api_stats_timeseries(period: str = "24h"):
+    """Bucketed hourly/daily time-series telemetry for Overview charts."""
+    return await db.get_timeseries_stats(period)
+
+
 @app.get("/api/requests")
-async def api_requests(limit: int = 50):
-    """Recent request log."""
-    return await db.get_recent_requests(limit)
+async def api_requests(
+    limit: int = 50,
+    offset: int = 0,
+    paged: int = 0,
+    provider: str = "",
+    model: str = "",
+    status_class: str = "",
+    tier: str = "",
+    retried: int | None = None,
+    search: str = "",
+    period: str = "all",
+):
+    """Recent request log (returns bare list when paged=0, or filtered page object when paged=1)."""
+    if not paged and not any((offset, provider, model, status_class, tier, retried, search)) and period == "all":
+        return await db.get_recent_requests(limit)
+    return await db.query_requests(
+        limit=limit,
+        offset=offset,
+        provider=provider,
+        model=model,
+        status_class=status_class,
+        tier=tier,
+        retried=(True if retried == 1 else None),
+        search=search,
+        period=period,
+    )
 
 
 @app.get("/api/requests/{req_id}")
@@ -1165,23 +1214,125 @@ async def api_providers():
     result = []
     for name, pcfg in cfg.get("providers", {}).items():
         key = pcfg.get("key", "")
-        masked = key[:4] + "..." + key[-4:] if len(key) > 8 else "***" if key else ""
+        keys_pool = [k for k in (pcfg.get("keys") or []) if k]
+        if key:
+            masked = key[:4] + "..." + key[-4:] if len(key) > 8 else "***"
+        elif keys_pool:
+            masked = f"pool ({len(keys_pool)} keys)"
+        else:
+            masked = ""
         health = health_map.get(name, {})
         result.append({
             "name": name,
             "endpoint": pcfg.get("endpoint", ""),
             "key_masked": masked,
             "key_env": pcfg.get("key_env", ""),
+            "keys_count": len(keys_pool) or (1 if key else 0),
             "type": pcfg.get("type", "openai"),
             "timeout": pcfg.get("timeout", 60),
             "max_retries": pcfg.get("max_retries", 2),
             "model_count": model_counts.get(name, 0),
             "overrides": len(pcfg.get("models", {})),
-            "status": health.get("status", "unknown"),
+            "status": health.get("status", "healthy"),
             "total_requests": health.get("total_requests", 0),
             "total_failures": health.get("total_failures", 0),
+            "total_tokens": health.get("total_tokens", 0),
+            "total_cost": health.get("total_cost", 0.0),
+            "avg_latency_ms": health.get("avg_latency_ms", 0),
+            "last_failure": health.get("last_failure"),
         })
     return result
+
+
+@app.post("/api/providers/{provider_name}/test")
+async def api_test_provider(provider_name: str):
+    """On-demand upstream connectivity & latency check (never inflates request counters)."""
+    cfg = get_config()
+    pcfg = (cfg.get("providers") or {}).get(provider_name)
+    if not pcfg:
+        raise HTTPException(404, f"Provider '{provider_name}' not found")
+    if _http_client is None:
+        raise HTTPException(503, "HTTP client not ready")
+    from .engine import get_next_key_for_provider
+    endpoint = (pcfg.get("endpoint") or "").rstrip("/")
+    api_key = get_next_key_for_provider(provider_name, pcfg)
+    headers = {"User-Agent": "FLLMingo/1.3 (Diagnostic)"}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    t0 = _time.monotonic()
+    try:
+        resp = await _http_client.get(f"{endpoint}/models", headers=headers, timeout=12)
+        lat_ms = int((_time.monotonic() - t0) * 1000)
+        models_found = 0
+        if resp.status_code == 200:
+            try:
+                raw = resp.json()
+                models_found = len(raw.get("data", [])) if isinstance(raw, dict) else 0
+            except Exception:
+                pass
+            await db.update_provider_health(provider_name, success=True, count_request=False)
+            return {
+                "status": "ok",
+                "http_status": 200,
+                "latency_ms": lat_ms,
+                "models_found": models_found,
+            }
+        return {
+            "status": "error",
+            "http_status": resp.status_code,
+            "latency_ms": lat_ms,
+            "detail": resp.text[:240],
+        }
+    except Exception as e:
+        lat_ms = int((_time.monotonic() - t0) * 1000)
+        return {"status": "error", "http_status": 0, "latency_ms": lat_ms, "detail": str(e)[:240]}
+
+
+@app.post("/api/playground/chat")
+async def api_playground_chat(request: Request):
+    """Dashboard-authenticated Model Playground endpoint (streaming SSE + non-streaming)."""
+    if _http_client is None:
+        raise HTTPException(503, "Server not ready")
+    body = await request.json()
+    is_stream = bool(body.get("stream", True))
+    req_ua = request.headers.get("user-agent") or "FLLMingo-Playground/1.0"
+
+    if is_stream:
+        async def pg_stream():
+            try:
+                async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua, api_key_prefix="playground"):
+                    await _broadcast_ws(event_type, data)
+                    if event_type == "chunk":
+                        yield data
+                    elif event_type in ("status", "done"):
+                        yield f"data: {json.dumps({'_fllmingo_meta': {'type': event_type, **data}})}\n\n"
+                        if event_type == "done":
+                            yield "data: [DONE]\n\n"
+                    elif event_type == "error":
+                        yield f"data: {json.dumps({'error': data})}\n\n"
+            except Exception as err:
+                yield f"data: {json.dumps({'error': {'message': str(err)}})}\n\n"
+                yield "data: [DONE]\n\n"
+
+        return StreamingResponse(
+            pg_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    final_data = None
+    meta_done = {}
+    async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua, api_key_prefix="playground"):
+        await _broadcast_ws(event_type, data)
+        if event_type == "response":
+            final_data = data
+        elif event_type == "done":
+            meta_done = data
+        elif event_type == "error":
+            raise HTTPException(data.get("code", 502), data.get("message", "Unknown error"))
+    if isinstance(final_data, dict):
+        final_data["_fllmingo_meta"] = meta_done
+    return JSONResponse(content=final_data)
 
 
 @app.post("/api/providers/{provider_name}")
@@ -1363,6 +1514,46 @@ def _append_env_var(key: str, value: str):
 # Catalog cache lives in app/state.py so engine.py can import it without a circular import.
 from .state import catalog_cache as _catalog_cache
 
+_CATALOG_TTL_SECONDS = 300
+_catalog_refresh_task: asyncio.Task | None = None
+
+
+def _start_catalog_refresh_task() -> asyncio.Task:
+    """Return the in-flight catalog refresh task, starting one if idle (single-flight)."""
+    global _catalog_refresh_task
+    if _catalog_refresh_task is not None and not _catalog_refresh_task.done():
+        return _catalog_refresh_task
+
+    async def _runner():
+        try:
+            await api_catalog(refresh=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning("Background catalog refresh failed: %s", e)
+
+    _catalog_refresh_task = asyncio.create_task(_runner())
+    return _catalog_refresh_task
+
+
+async def _ensure_catalog_fresh(*, allow_stale: bool = True) -> None:
+    """Ensure _catalog_cache is populated without blocking callers on stale refreshes.
+
+    - Empty cache: await the single-flight refresh task so callers don't get an empty list.
+    - Warm & fresh (< _CATALOG_TTL_SECONDS): no-op (<1ms).
+    - Warm & stale: kick off a single-flight background refresh and return immediately
+      when allow_stale=True (stale-while-revalidate).
+    """
+    import time as _t
+    has_data = bool(_catalog_cache["data"])
+    is_stale = (not has_data) or ((_t.time() - _catalog_cache["ts"]) > _CATALOG_TTL_SECONDS)
+    if not is_stale:
+        return
+    task = _start_catalog_refresh_task()
+    if not has_data or not allow_stale:
+        await task
+
+
 @app.get("/api/catalog")
 async def api_catalog(
     refresh: bool = False,
@@ -1376,10 +1567,15 @@ async def api_catalog(
       - provider: comma-separated provider names to filter by
     """
     import time
-    if not refresh and _catalog_cache["data"] and (time.time() - _catalog_cache["ts"]) < 300:
+    if not refresh and _catalog_cache["data"] and (time.time() - _catalog_cache["ts"]) < _CATALOG_TTL_SECONDS:
         data = _catalog_cache["data"]
     else:
         cfg = get_config()
+        prev_by_provider: dict[str, list[dict[str, Any]]] = {}
+        for item in _catalog_cache.get("data") or []:
+            pname = item.get("provider")
+            if pname:
+                prev_by_provider.setdefault(pname, []).append(item)
         all_models: list[dict[str, Any]] = []
         tier_models = set()
         for tier_cfg in cfg.get("tiers", {}).values():
@@ -1414,6 +1610,7 @@ async def api_catalog(
             # has gemini models). We tag each model with _api_key so the engine
             # knows which key to use when routing to it.
             model_by_id: dict[str, dict[str, Any]] = {}
+            had_http_200 = False
             for api_key in all_keys:
                 try:
                     req_headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"}
@@ -1435,6 +1632,7 @@ async def api_catalog(
                         logger.warning("Catalog fetch key unauthorized/disabled for %s (key ...%s): HTTP %s", name, api_key[-4:] if len(api_key)>=4 else api_key, resp.status_code)
                         continue
                     if resp.status_code == 200:
+                        had_http_200 = True
                         raw = resp.json()
                         models = raw.get("data", []) if isinstance(raw, dict) else []
                         for m in models:
@@ -1501,7 +1699,17 @@ async def api_catalog(
                             }
                 except Exception as e:
                     logger.warning("Catalog fetch failed for %s (key ...%s): %s", name, api_key[-4:] if len(api_key)>=4 else api_key, e)
-            all_models.extend(model_by_id.values())
+            if model_by_id:
+                all_models.extend(model_by_id.values())
+            elif not had_http_200 and name in prev_by_provider:
+                # Transient probe failure for this provider — preserve its last
+                # known models instead of dropping the whole provider from /v1/models.
+                logger.warning(
+                    "Catalog fetch returned no 200 for %s — preserving %d cached models",
+                    name,
+                    len(prev_by_provider[name]),
+                )
+                all_models.extend(prev_by_provider[name])
 
         tasks = [fetch_provider(n, p) for n, p in cfg.get("providers", {}).items()]
         await asyncio.gather(*tasks)
@@ -1787,19 +1995,25 @@ def _get_api_keys(cfg: dict) -> list[dict]:
 
 @app.get("/api/keys")
 async def api_list_keys():
-    """List all API keys (masked)."""
+    """List all API keys with true SQLite + windowed inference usage counts."""
     cfg = get_config()
     keys = cfg.get("api_keys", [])
     result = []
     for i, k in enumerate(keys):
+        prefix = k.get("key_prefix", "")
+        q_period = k.get("quota_period")
+        db_lifetime = await db.get_key_usage(prefix) if prefix else 0
+        win_used = await db.get_api_key_window_usage(prefix, q_period) if (prefix and q_period) else db_lifetime
+        effective_lifetime = max(db_lifetime, int(k.get("usage_count") or 0))
         result.append({
             "id": i,
             "name": k.get("name", ""),
-            "key_prefix": k.get("key_prefix", ""),
+            "key_prefix": prefix,
             "expires_at": k.get("expires_at"),
             "quota_requests": k.get("quota_requests"),
-            "quota_period": k.get("quota_period"),
-            "usage_count": k.get("usage_count", 0),
+            "quota_period": q_period,
+            "usage_count": win_used if q_period else effective_lifetime,
+            "lifetime_usage": effective_lifetime,
             "is_active": k.get("is_active", True),
             "created_at": k.get("created_at"),
             "last_used_at": k.get("last_used_at"),
@@ -1881,16 +2095,19 @@ async def verify_api_key(request: Request) -> bool:
     token = auth[7:]
 
     now = datetime.now(timezone.utc)
+    req_method = getattr(request, "method", "POST").upper()
+    req_path = getattr(getattr(request, "url", None), "path", "/v1/chat/completions")
+    # Gate G3: Only count & enforce quota on inference POST requests, NEVER on GET /v1/models*!
+    is_inference = (req_method == "POST" and req_path.startswith("/v1/"))
+
     for k in keys:
         if not k.get("is_active", True):
             continue
-        # Prefix filter: skip PBKDF2 if the token doesn't start with the stored prefix
         prefix = k.get("key_prefix", "")
         if prefix and not token.startswith(prefix):
             continue
         if not _verify_key_hash(token, k.get("key_hash", "")):
             continue
-        # Check expiry
         exp = k.get("expires_at")
         if exp:
             try:
@@ -1899,20 +2116,31 @@ async def verify_api_key(request: Request) -> bool:
                     return False
             except Exception:
                 pass
-        # Check quota
-        quota = k.get("quota_requests")
-        if quota and k.get("usage_count", 0) >= quota:
-            return False
-        # Update usage
-        k["usage_count"] = k.get("usage_count", 0) + 1
-        k["last_used_at"] = now.isoformat()
-        # Persist usage to DB (fire-and-forget, don't block auth on DB write)
-        try:
-            prefix = k.get("key_prefix", "")
-            if prefix:
-                asyncio.create_task(db.increment_key_usage(prefix))
-        except Exception:
-            pass  # Never block auth on DB issues
+
+        if hasattr(request, "state"):
+            request.state.api_key_prefix = prefix
+            request.state.allowed_tiers = k.get("allowed_tiers") or []
+
+        if is_inference:
+            quota = k.get("quota_requests")
+            q_period = k.get("quota_period")
+            if quota:
+                try:
+                    used = await db.get_api_key_window_usage(prefix, q_period) if q_period else max(
+                        k.get("usage_count", 0), await db.get_key_usage(prefix)
+                    )
+                except Exception:
+                    used = k.get("usage_count", 0)
+                if used >= int(quota):
+                    return False
+
+            k["usage_count"] = k.get("usage_count", 0) + 1
+            k["last_used_at"] = now.isoformat()
+            try:
+                if prefix:
+                    asyncio.create_task(db.increment_key_usage(prefix))
+            except Exception:
+                pass
         return True
     return False
 
@@ -2185,9 +2413,10 @@ async def api_delete_template(name: str):
 # ═══════════════════════════════════════════════════════════════════
 
 async def _probe_one(name: str, pcfg: dict):
-    """Probe a single provider's /models endpoint."""
+    """Probe a single provider's /models endpoint without inflating request counters."""
+    from .engine import get_next_key_for_provider
     endpoint = pcfg.get("endpoint", "").rstrip("/")
-    key = pcfg.get("key", "")
+    key = get_next_key_for_provider(name, pcfg)
     if not endpoint:
         return
     try:
@@ -2201,11 +2430,11 @@ async def _probe_one(name: str, pcfg: dict):
                 timeout=10,
             )
             if resp.status_code == 200:
-                await db.update_provider_health(name, success=True)
+                await db.update_provider_health(name, success=True, count_request=False)
             else:
-                await db.update_provider_health(name, success=False, error=f"probe {resp.status_code}")
+                await db.update_provider_health(name, success=False, error=f"probe {resp.status_code}", count_request=False)
     except Exception as e:
-        await db.update_provider_health(name, success=False, error=f"probe error: {str(e)[:100]}")
+        await db.update_provider_health(name, success=False, error=f"probe error: {str(e)[:100]}", count_request=False)
 
 
 async def health_probe_loop():
@@ -2239,16 +2468,16 @@ async def health_probe_loop():
 
 
 async def catalog_refresh_loop():
-    """Background task: refresh the model catalog every 15 minutes.
+    """Background task: refresh the model catalog every _CATALOG_TTL_SECONDS (5 min).
 
-    Keeps _catalog_cache warm so /v1/models lookups never fall through to
-    the static fallback during a cold cache window.
+    Keeps _catalog_cache continuously warm so /v1/models lookups stay instant
+    and never fall through to stale or empty windows.
     """
-    interval = 900  # 15 minutes
+    interval = _CATALOG_TTL_SECONDS
     while True:
         await asyncio.sleep(interval)
         try:
-            await api_catalog(refresh=True)
+            await _start_catalog_refresh_task()
             logger.info("Catalog auto-refresh: %d models cached", len(_catalog_cache.get("data", [])))
         except asyncio.CancelledError:
             raise
