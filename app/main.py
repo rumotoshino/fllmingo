@@ -412,30 +412,38 @@ async def api_update_user_agent(request: Request):
 async def api_get_content_filter_bypass():
     """Return current content_filter_bypass config."""
     cfg = get_config()
-    cfb = cfg.get("content_filter_bypass", {})
+    cfb = cfg.get("content_filter_bypass", {}) or {}
     return {
         "enabled": bool(cfb.get("enabled", False)),
         "mode": cfb.get("mode", "zws"),
         "target_providers": list(cfb.get("target_providers", []) or []),
+        "code_safe": bool(cfb.get("code_safe", True)),
+        "include_tool_messages": bool(cfb.get("include_tool_messages", True)),
+        "deobfuscate_response": bool(cfb.get("deobfuscate_response", True)),
+        "extra_words": list(cfb.get("extra_words", []) or []),
     }
 
 
 @app.put("/api/settings/content-filter-bypass")
 async def api_update_content_filter_bypass(request: Request):
-    """Update content_filter_bypass toggle, mode, and provider scope.
-
-    Body: {"enabled": bool, "mode": "zws"|"homoglyph", "target_providers": []}
-    """
+    """Update content_filter_bypass toggle, mode, and provider scope (merging existing keys)."""
     body = await request.json()
     mode = str(body.get("mode", "zws")).strip()
-    if mode not in ("zws", "homoglyph"):
-        raise HTTPException(400, "mode must be 'zws' or 'homoglyph'")
+    if mode not in ("zws", "homoglyph", "symbol"):
+        raise HTTPException(400, "mode must be 'zws', 'homoglyph', or 'symbol'")
     cfg = get_config()
-    cfg["content_filter_bypass"] = {
+    existing = dict(cfg.get("content_filter_bypass", {}) or {})
+    existing.update({
         "enabled": bool(body.get("enabled", False)),
         "mode": mode,
         "target_providers": list(body.get("target_providers", []) or []),
-    }
+    })
+    for opt_bool in ("code_safe", "include_tool_messages", "deobfuscate_response"):
+        if opt_bool in body:
+            existing[opt_bool] = bool(body[opt_bool])
+    if "extra_words" in body:
+        existing["extra_words"] = [str(w).strip() for w in (body.get("extra_words") or []) if str(w).strip()]
+    cfg["content_filter_bypass"] = existing
     _save_config_yaml(cfg)
     return {"status": "ok"}
 

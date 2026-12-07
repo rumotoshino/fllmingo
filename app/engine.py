@@ -185,10 +185,31 @@ async def _forward_to_provider(
     payload = rewrite_roles_for_provider(payload, provider_name)
 
     # ── Content Filter Bypass (homoglyph + ZWS obfuscation) ──
-    from .obfuscator import obfuscate_payload
+    from .obfuscator import (
+        DeobfuscateStreamAdapter,
+        deobfuscate_response_json,
+        obfuscate_payload,
+        should_deobfuscate,
+    )
     payload, obfuscated_msgs = obfuscate_payload(payload, provider_name)
     if obfuscated_msgs and strip_applied is not None:
         strip_applied.append(f"obfuscate({','.join(obfuscated_msgs)})")
+    deobf_active = should_deobfuscate(provider_name)
+
+    def _wrap_stream(stream_resp: Any) -> Any:
+        return DeobfuscateStreamAdapter(stream_resp) if deobf_active else stream_resp
+
+    def _wrap_json(raw_resp: Any) -> Any:
+        if not deobf_active:
+            return raw_resp
+        try:
+            data = raw_resp.json()
+            cleaned = deobfuscate_response_json(data)
+            if cleaned is data and isinstance(raw_resp, _JsonResponseProxy):
+                return raw_resp
+            return _JsonResponseProxy(cleaned)
+        except Exception:
+            return raw_resp
 
     # Override the model name in the payload
     body = {**payload, "model": model}
@@ -236,7 +257,7 @@ async def _forward_to_provider(
                         req2 = client.build_request("POST", rurl, json=rbody, headers=headers, timeout=timeout_obj2)
                         resp2 = await client.send(req2, stream=True)
                         if resp2.status_code == 200:
-                            return 200, _ResponsesStreamAdapter(resp2), ""
+                            return 200, _wrap_stream(_ResponsesStreamAdapter(resp2)), ""
                         await resp2.aread()
                         t2 = resp2.text
                         await resp2.aclose()
@@ -254,12 +275,14 @@ async def _forward_to_provider(
 
                 wrapped_resp = _PrependStreamAdapter(first_chunk, it, resp) if first_chunk else resp
                 if body.get("_shim_active"):
-                    return 200, _ToolShimStreamAdapter(wrapped_resp), ""
+                    # De-obfuscate BEFORE tool_shim parses <tool_call> markers, then clean emitted tool_calls too
+                    inner_for_shim = _wrap_stream(wrapped_resp)
+                    return 200, _wrap_stream(_ToolShimStreamAdapter(inner_for_shim)), ""
                 if use_responses:
                     # Wrap the streaming response in a translator that converts
                     # Responses API SSE events → chat completions SSE chunks.
-                    return 200, _ResponsesStreamAdapter(wrapped_resp), ""
-                return 200, wrapped_resp, ""
+                    return 200, _wrap_stream(_ResponsesStreamAdapter(wrapped_resp)), ""
+                return 200, _wrap_stream(wrapped_resp), ""
             # Non-200: drain body, close stream, return error text
             await resp.aread()
             text = resp.text
@@ -275,7 +298,7 @@ async def _forward_to_provider(
                     req2 = client.build_request("POST", rurl, json=rbody, headers=headers, timeout=timeout_obj2)
                     resp2 = await client.send(req2, stream=True)
                     if resp2.status_code == 200:
-                        return 200, _ResponsesStreamAdapter(resp2), ""
+                        return 200, _wrap_stream(_ResponsesStreamAdapter(resp2)), ""
                     await resp2.aread()
                     t2 = resp2.text
                     await resp2.aclose()
@@ -296,6 +319,8 @@ async def _forward_to_provider(
                 from .tool_shim import parse_full_response_text
                 try:
                     resp_json = resp.json()
+                    if deobf_active:
+                        resp_json = deobfuscate_response_json(resp_json)
                     choices = resp_json.get("choices", [])
                     if choices:
                         msg = choices[0].get("message", {})
@@ -309,16 +334,16 @@ async def _forward_to_provider(
                         if not choices[0]["message"]["content"]:
                             choices[0]["message"].pop("content")
                         choices[0]["finish_reason"] = parsed.get("finish_reason", "stop")
-                    return 200, _JsonResponseProxy(resp_json), ""
+                    return 200, _wrap_json(_JsonResponseProxy(resp_json)), ""
                 except Exception as e:
                     logger.exception("Failed parsing non-streaming tool shim")
-                    return 200, resp, ""
+                    return 200, _wrap_json(resp), ""
             if use_responses:
                 # Translate Responses API JSON → chat completions JSON
                 cc_resp = responses_to_chat_completions(resp.json())
                 # Return a synthetic httpx.Response-like that .json() works on
-                return 200, _JsonResponseProxy(cc_resp), ""
-            return 200, resp, ""
+                return 200, _wrap_json(_JsonResponseProxy(cc_resp)), ""
+            return 200, _wrap_json(resp), ""
 
         # Reactive: GPT + tools + 400 "responses" hint → upgrade to /v1/responses
         if resp.status_code == 400 and is_gpt_model(model) and body.get("tools") and responses_hint_in_error(resp.text):
@@ -329,7 +354,7 @@ async def _forward_to_provider(
                 resp2 = await client.post(rurl, json=rbody, headers=headers, timeout=timeout)
                 if resp2.status_code == 200:
                     cc_resp = responses_to_chat_completions(resp2.json())
-                    return 200, _JsonResponseProxy(cc_resp), ""
+                    return 200, _wrap_json(_JsonResponseProxy(cc_resp)), ""
                 return resp2.status_code, resp2.text, f"HTTP {resp2.status_code}: {resp2.text[:200]}"
             except httpx.TimeoutException:
                 return 504, b"", f"Timeout after {timeout}s"
@@ -516,6 +541,18 @@ class _ToolShimStreamAdapter:
 
     async def aclose(self):
         await self._resp.aclose()
+
+
+from .obfuscator import DeobfuscateStreamAdapter as _DeobfuscateStreamAdapter
+
+# Canonical stream adapter tuple used by BOTH primary (route_request) and 400-retry paths
+_STREAM_ADAPTER_TYPES = (
+    httpx.Response,
+    _ResponsesStreamAdapter,
+    _ToolShimStreamAdapter,
+    _PrependStreamAdapter,
+    _DeobfuscateStreamAdapter,
+)
 
 
 
@@ -726,7 +763,7 @@ async def route_request(
             # ── Success ────────────────────────────────────────────
             await db.update_provider_health(prov_name, success=True)
 
-            if is_stream and (isinstance(response, (httpx.Response, _ResponsesStreamAdapter, _ToolShimStreamAdapter, _PrependStreamAdapter))):
+            if is_stream and isinstance(response, _STREAM_ADAPTER_TYPES):
                 # Stream SSE chunks back to client using aiter_bytes for raw
                 # byte-perfect forwarding. aiter_lines() drops empty lines
                 # (SSE event delimiters) and decodes inconsistently, which
@@ -891,10 +928,13 @@ async def route_request(
                 if status2 == 200:
                     await db.update_provider_health(prov_name, success=True)
                     latency_ms2 = int((time.monotonic() - start_time) * 1000)
-                    if is_stream and (isinstance(response2, (httpx.Response, _ResponsesStreamAdapter, _ToolShimStreamAdapter, _PrependStreamAdapter))):
-                        async for raw in response2.aiter_bytes():
-                            if raw:
-                                yield ("chunk", raw.decode("utf-8", errors="replace"))
+                    if is_stream and isinstance(response2, _STREAM_ADAPTER_TYPES):
+                        try:
+                            async for raw in response2.aiter_bytes():
+                                if raw:
+                                    yield ("chunk", raw.decode("utf-8", errors="replace"))
+                        finally:
+                            await response2.aclose()
                     elif isinstance(response2, (httpx.Response, _JsonResponseProxy)):
                         yield ("response", response2.json())
 
