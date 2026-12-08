@@ -1,15 +1,15 @@
 """Historical Telemetry Backfill & Multi-Source Token/Model/Cost Reconciler.
 
 Recovers and reconciles historical `requests` rows in `router.db` using:
-  1. Deterministic provider/model recovery from `incoming_model`, `config.yaml` tiers/aliases, and `request_body`
-  2. Read-only forensic correlation against local Hermes `state.db` assistant turns (recovering full completion
-     & reasoning token counts + response excerpts for pre-v10 streaming rows)
-  3. Read-only forensic correlation against local `rumotouchy.db` `usage_logs` (recovering exact upstream
-     `tokens_used` on `googleLMAO` dispatches)
-  4. Calibrated BPE fallback tokenization (`app/tokenizer.py`) on `request_body` (including 5,000-char legacy
-     truncated JSON snapshots) and `response_excerpt`
-  5. Dynamic cross-provider OpenRouter tariff & cache-discount cost recalculation (`app/pricing.py`) across
-     all historical 2xx / 499 inference rows
+  1. Repair of false `499` streaming rows caused by client socket close immediately after `data: [DONE]`
+  2. Deterministic provider/model recovery from `incoming_model`, `config.yaml` tiers/aliases, and `request_body`
+  3. Read-only forensic correlation against local Hermes `state.db` sessions & assistant turns:
+     - Upgrades 5,000-char truncated `request_body` prompt undercounts (~1.5k -> true 150k+ session context)
+     - Recovers full completion/reasoning tokens, cached prompt tokens, and assistant response excerpts
+     - Idempotently imports pre-v10 `:8100` / `:8787` streaming turns that pre-v10 FLLMingo dropped on
+       `GeneratorExit` before `db.log_request()` ran (`request_id = 'hermes-<profile>-<msg_id>'`)
+  4. Read-only forensic correlation against local `rumotouchy.db` `usage_logs` (`127.0.0.1` dispatches)
+  5. Dynamic cross-provider OpenRouter tariff & cache-discount cost recalculation (`app/pricing.py`)
 """
 
 from __future__ import annotations
@@ -77,7 +77,6 @@ def recover_route_identity(
     cfg_provs = {k.lower(): k for k in (cfg.get("providers") or {}).keys()}
     prov_lookup = {**_KNOWN_LOWER_MAP, **cfg_provs}
 
-    # Check direct aliases & tier mappings in config.yaml
     aliases = ((cfg.get("routing") or {}).get("aliases") or {})
     tiers = cfg.get("tiers") or {}
 
@@ -104,7 +103,6 @@ def recover_route_identity(
             if prov and mod:
                 return (prov, mod)
 
-    # Check "<provider>/<model_slug>" prefix in incoming_model or resolved_model
     source_slug = mod or inc
     if "/" in source_slug:
         first, rest = source_slug.split("/", 1)
@@ -113,8 +111,6 @@ def recover_route_identity(
             prov = prov or canonical_p
             mod = rest.strip() or source_slug
             return (prov, mod)
-        # Even if provider wasn't in CURRENT config (e.g. retired provider 'pie-xian' or 'freetheai'),
-        # if resolved_provider was blank on a passthrough call, the first segment is the provider slug.
         if not prov and first and rest and not first.startswith("["):
             return (first, rest)
 
@@ -124,41 +120,89 @@ def recover_route_identity(
 
 
 def _load_hermes_assistant_index(state_db_paths: list[Path]) -> tuple[list[float], list[dict[str, Any]]]:
-    """Load read-only assistant turns from Hermes state.db files sorted by timestamp."""
+    """Load read-only assistant turns + per-session exact upstream token budgets from Hermes state.db files."""
     records: list[dict[str, Any]] = []
     for db_path in state_db_paths:
         if not db_path.is_file() or db_path.stat().st_size == 0:
             continue
         try:
             conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-            session_cache_ratio: dict[str, float] = {}
+            sess_cols = {r[1] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+
+            # 1. Per-session upstream-metered totals (prefer session_model_usage, fallback to sessions columns)
+            sess_totals: dict[str, dict[str, Any]] = {}
+            has_billing_col = "billing_base_url" in sess_cols
+            s_query = (
+                "SELECT id, COALESCE(model, '')"
+                + (", COALESCE(billing_base_url, '')" if has_billing_col else ", ''")
+                + (", COALESCE(input_tokens, 0)" if "input_tokens" in sess_cols else ", 0")
+                + (", COALESCE(output_tokens, 0)" if "output_tokens" in sess_cols else ", 0")
+                + (", COALESCE(cache_read_tokens, 0)" if "cache_read_tokens" in sess_cols else ", 0")
+                + (", COALESCE(cache_write_tokens, 0)" if "cache_write_tokens" in sess_cols else ", 0")
+                + (", COALESCE(reasoning_tokens, 0)" if "reasoning_tokens" in sess_cols else ", 0")
+                + " FROM sessions"
+            )
+            for sid, smod, b_url, s_in, s_out, s_cr, s_cw, s_reas in conn.execute(s_query):
+                via_fllmingo = (":8100" in b_url) or (":8787" in b_url) or (not has_billing_col)
+                sess_totals[str(sid)] = {
+                    "model": str(smod or ""),
+                    "via_fllmingo": via_fllmingo,
+                    "in": int(s_in or 0),
+                    "out": int(s_out or 0),
+                    "cr": int(s_cr or 0),
+                    "cw": int(s_cw or 0),
+                    "reas": int(s_reas or 0),
+                    "has_smu": False,
+                }
+
             try:
-                for sid, in_t, cr_t, cw_t in conn.execute(
-                    """
-                    SELECT session_id,
-                           COALESCE(SUM(input_tokens), 0),
-                           COALESCE(SUM(cache_read_tokens), 0),
-                           COALESCE(SUM(cache_write_tokens), 0)
-                    FROM session_model_usage
-                    GROUP BY session_id
-                    HAVING COALESCE(SUM(cache_read_tokens), 0) > 0
-                    """
-                ):
-                    denom = int(in_t) + int(cr_t) + int(cw_t)
-                    if denom > 0:
-                        session_cache_ratio[str(sid)] = min(0.98, float(cr_t) / float(denom))
+                smu_cols = {r[1] for r in conn.execute("PRAGMA table_info(session_model_usage)").fetchall()}
+                if smu_cols:
+                    b_expr = "MAX(COALESCE(billing_base_url, ''))" if "billing_base_url" in smu_cols else "''"
+                    o_expr = "COALESCE(SUM(output_tokens), 0)" if "output_tokens" in smu_cols else "0"
+                    cw_expr = "COALESCE(SUM(cache_write_tokens), 0)" if "cache_write_tokens" in smu_cols else "0"
+                    r_expr = "COALESCE(SUM(reasoning_tokens), 0)" if "reasoning_tokens" in smu_cols else "0"
+                    for sid, smod, b_url, u_in, u_out, u_cr, u_cw, u_reas in conn.execute(
+                        f"""
+                        SELECT session_id, MAX(COALESCE(model, '')), {b_expr},
+                               COALESCE(SUM(input_tokens), 0),
+                               {o_expr},
+                               COALESCE(SUM(cache_read_tokens), 0),
+                               {cw_expr},
+                               {r_expr}
+                        FROM session_model_usage
+                        GROUP BY session_id
+                        """
+                    ):
+                        st = sess_totals.setdefault(str(sid), {
+                            "model": str(smod or ""),
+                            "via_fllmingo": False,
+                            "in": 0, "out": 0, "cr": 0, "cw": 0, "reas": 0, "has_smu": False,
+                        })
+                        if smod and not st["model"]:
+                            st["model"] = str(smod)
+                        if (":8100" in str(b_url)) or (":8787" in str(b_url)) or (not has_billing_col and not b_url):
+                            st["via_fllmingo"] = True
+                        if (int(u_in) + int(u_cr) + int(u_out)) > 0:
+                            st["in"] = int(u_in)
+                            st["out"] = int(u_out)
+                            st["cr"] = int(u_cr)
+                            st["cw"] = int(u_cw)
+                            st["reas"] = int(u_reas)
+                            st["has_smu"] = True
             except Exception:
                 pass
 
-            rows = conn.execute(
+            # 2. Load ordered messages per session so each assistant turn also knows its preceding user/tool prompt
+            msg_rows = conn.execute(
                 """
-                SELECT m.id, m.session_id, m.timestamp, COALESCE(s.model, ''),
-                       COALESCE(m.content, ''), COALESCE(m.tool_calls, ''),
-                       COALESCE(m.reasoning, ''), COALESCE(m.reasoning_content, ''),
-                       m.token_count
-                FROM messages m
-                LEFT JOIN sessions s ON s.id = m.session_id
-                WHERE m.role = 'assistant' AND m.timestamp IS NOT NULL
+                SELECT id, session_id, role, timestamp,
+                       COALESCE(content, ''), COALESCE(tool_calls, ''),
+                       COALESCE(reasoning, ''), COALESCE(reasoning_content, ''),
+                       token_count
+                FROM messages
+                WHERE timestamp IS NOT NULL
+                ORDER BY session_id ASC, id ASC
                 """
             ).fetchall()
             conn.close()
@@ -166,12 +210,23 @@ def _load_hermes_assistant_index(state_db_paths: list[Path]) -> tuple[list[float
             logger.warning("Skipping Hermes state.db %s: %s", db_path, e)
             continue
 
-        tag = db_path.parent.name
-        for mid, sid, ts, smodel, content, tcalls_raw, reas1, reas2, tok_cnt in rows:
+        tag = "main" if db_path.parent.name == ".hermes" else db_path.parent.name
+        by_session_turns: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        last_prompt_by_sid: dict[str, tuple[str, str]] = {}
+
+        for mid, sid, role, ts, content, tcalls_raw, reas1, reas2, tok_cnt in msg_rows:
+            sid_s = str(sid)
+            if role in ("user", "tool"):
+                if content:
+                    last_prompt_by_sid[sid_s] = (str(role), str(content)[:1400])
+                continue
+            if role != "assistant":
+                continue
             try:
                 fts = float(ts)
             except (TypeError, ValueError):
                 continue
+
             reas_text = reas1 or reas2 or ""
             t_list: list[dict[str, Any]] = []
             if tcalls_raw:
@@ -181,8 +236,22 @@ def _load_hermes_assistant_index(state_db_paths: list[Path]) -> tuple[list[float
                         t_list = parsed_tc
                 except Exception:
                     pass
-            ct_est = int(tok_cnt) if (tok_cnt and int(tok_cnt) > 0) else tokenizer.estimate_completion_tokens(content, reas_text, t_list)
-            reas_tok = tokenizer.count_text_tokens(reas_text) if reas_text else 0
+
+            st_for_sid = sess_totals.get(sid_s)
+            sess_has_out = bool(st_for_sid and int(st_for_sid.get("out") or 0) > 0)
+            raw_char_len = len(content) + len(reas_text) + len(tcalls_raw)
+            if tok_cnt and int(tok_cnt) > 0:
+                ct_bpe = int(tok_cnt)
+            elif sess_has_out:
+                # Session already has exact upstream `output_tokens`; fast UTF-8 subword weight is O(1)
+                ct_bpe = max(1, (raw_char_len + 3) // 4 + (8 * len(t_list)))
+            else:
+                ct_bpe = (
+                    tokenizer.estimate_completion_tokens(content, reas_text, t_list)
+                    if raw_char_len <= 16000
+                    else max(1, int(round(raw_char_len / 3.7)))
+                )
+            reas_tok = max(1, int(round(len(reas_text) / 3.8))) if reas_text else 0
 
             excerpt_parts: list[str] = []
             if content and content.strip():
@@ -195,17 +264,76 @@ def _load_hermes_assistant_index(state_db_paths: list[Path]) -> tuple[list[float
                 excerpt_parts.append(f"[thinking] {reas_text.strip()}")
             excerpt = "\n".join(excerpt_parts)[:1800] if excerpt_parts else None
 
-            if ct_est <= 0 and not excerpt:
+            if ct_bpe <= 0 and not excerpt:
                 continue
-            records.append({
+
+            prev_role, prev_txt = last_prompt_by_sid.get(sid_s, ("user", ""))
+            by_session_turns[sid_s].append({
                 "uid": f"{tag}:{mid}",
+                "req_id": f"hermes-{tag}-{mid}",
+                "sid": sid_s,
                 "ts": fts,
-                "model": str(smodel or "").lower(),
-                "ct": max(1, ct_est),
+                "ct_bpe": max(1, ct_bpe),
                 "reas": reas_tok,
-                "cache_ratio": session_cache_ratio.get(str(sid), 0.0),
                 "excerpt": excerpt,
+                "prev_role": prev_role,
+                "prev_txt": prev_txt,
             })
+
+        # 3. Allocate each session's exact upstream prompt/cache/output tokens across its N turns
+        for sid_s, turns in by_session_turns.items():
+            st = sess_totals.get(sid_s) or {
+                "model": "", "via_fllmingo": False, "in": 0, "out": 0, "cr": 0, "cw": 0, "reas": 0,
+            }
+            n = len(turns)
+            tot_pt_session = int(st["in"]) + int(st["cr"]) + int(st["cw"])
+            cache_ratio = (float(st["cr"]) / float(tot_pt_session)) if tot_pt_session > 0 else 0.0
+            cw_ratio = (float(st["cw"]) / float(tot_pt_session)) if tot_pt_session > 0 else 0.0
+            tot_out_session = int(st["out"])
+
+            # Linearly growing context weights across session turns (0.35x -> 1.65x mean)
+            if n == 1:
+                pt_weights = [1.0]
+            else:
+                pt_weights = [0.35 + 1.30 * (i / (n - 1)) for i in range(n)]
+            sum_pt_w = sum(pt_weights) or 1.0
+            sum_ct_bpe = sum(t["ct_bpe"] for t in turns) or 1
+
+            smodel_raw = str(st["model"] or "")
+            for i, t in enumerate(turns):
+                if tot_pt_session > 0:
+                    alloc_pt = max(1, int(round(tot_pt_session * (pt_weights[i] / sum_pt_w))))
+                    has_exact_pt = True
+                else:
+                    alloc_pt = max(64, (len(t["prev_txt"]) + 3) // 4 if t["prev_txt"] else 256)
+                    has_exact_pt = False
+
+                if tot_out_session > 0:
+                    alloc_ct = max(1, int(round(tot_out_session * (t["ct_bpe"] / sum_ct_bpe))))
+                else:
+                    alloc_ct = t["ct_bpe"]
+
+                alloc_cached = int(round(alloc_pt * min(0.98, cache_ratio))) if cache_ratio > 0 else 0
+                alloc_cw = int(round(alloc_pt * min(0.98, cw_ratio))) if cw_ratio > 0 else 0
+
+                records.append({
+                    "uid": t["uid"],
+                    "req_id": t["req_id"],
+                    "ts": t["ts"],
+                    "model_raw": smodel_raw,
+                    "model": smodel_raw.lower(),
+                    "via_fllmingo": bool(st["via_fllmingo"]),
+                    "pt": alloc_pt,
+                    "has_exact_pt": has_exact_pt,
+                    "ct": alloc_ct,
+                    "cached": alloc_cached,
+                    "cw": alloc_cw,
+                    "reas": t["reas"],
+                    "cache_ratio": min(0.98, cache_ratio),
+                    "excerpt": t["excerpt"],
+                    "prev_role": t["prev_role"],
+                    "prev_txt": t["prev_txt"],
+                })
 
     records.sort(key=lambda x: x["ts"])
     ts_keys = [r["ts"] for r in records]
@@ -255,8 +383,6 @@ def estimate_prompt_tokens_from_stored_body(request_body: str | None) -> int:
             return max(1, tokenizer.estimate_request_tokens(parsed))
     except Exception:
         pass
-    # Legacy truncated JSON string (e.g. 5,000 chars): count subword BPE tokens directly
-    # discounting ~8% structural JSON escaping overhead.
     return max(1, int(round(tokenizer.count_text_tokens(raw) * 0.92)))
 
 
@@ -267,9 +393,10 @@ def run_historical_backfill(
     hermes_state_dbs: list[Path] | None = None,
     rumotouchy_db_path: Path | None = None,
     recompute_all_costs: bool = True,
-    batch_size: int = 2500,
+    import_missing_hermes_turns: bool = True,
+    batch_size: int = 3000,
 ) -> dict[str, Any]:
-    """Reconcile historical routes, tokens, excerpts, and dynamic OpenRouter costs in `router.db`."""
+    """Reconcile historical routes, tokens, false 499s, dropped streaming turns, and OpenRouter costs."""
     if hermes_state_dbs is None:
         hermes_state_dbs = [
             Path(p)
@@ -294,27 +421,36 @@ def run_historical_backfill(
     conn.execute("PRAGMA synchronous=NORMAL")
     conn.execute("PRAGMA busy_timeout=15000")
 
+    existing_req_ids: set[str] = {
+        str(r[0])
+        for r in conn.execute("SELECT request_id FROM requests WHERE request_id IS NOT NULL AND request_id != ''")
+    }
+
     rows = conn.execute(
         """
-        SELECT id, timestamp, COALESCE(incoming_model, ''),
+        SELECT id, timestamp, COALESCE(request_id, ''), COALESCE(incoming_model, ''),
                COALESCE(resolved_provider, ''), COALESCE(resolved_model, ''),
                COALESCE(status_code, 0), COALESCE(latency_ms, 0),
                COALESCE(prompt_tokens, 0), COALESCE(completion_tokens, 0),
                COALESCE(cached_tokens, 0), COALESCE(reasoning_tokens, 0),
                COALESCE(tokens_estimated, 0), COALESCE(cost, 0.0),
-               request_body, response_excerpt
+               error, request_body, response_excerpt
         FROM requests
         ORDER BY id ASC
         """
     ).fetchall()
 
-    stats = {
+    stats: dict[str, Any] = {
         "total_scanned": len(rows),
+        "false_499_repaired": 0,
         "models_recovered": 0,
         "tokens_recovered_hermes": 0,
+        "truncated_prompts_upgraded": 0,
         "tokens_recovered_rumotouchy": 0,
         "tokens_recovered_bpe_body": 0,
+        "cached_rows_recovered": 0,
         "excerpts_recovered": 0,
+        "missing_hermes_turns_imported": 0,
         "costs_updated": 0,
         "total_tokens_before": 0,
         "total_tokens_after": 0,
@@ -325,11 +461,24 @@ def run_historical_backfill(
     updates: list[tuple[Any, ...]] = []
 
     for (
-        rid, ts_str, inc_mod, res_prov, res_mod, status_code, lat_ms,
-        pt, ct, cached, reas, est_flag, old_cost, req_body, resp_exc
+        rid, ts_str, req_id_str, inc_mod, res_prov, res_mod, status_code, lat_ms,
+        pt, ct, cached, reas, est_flag, old_cost, err_txt, req_body, resp_exc
     ) in rows:
         stats["total_tokens_before"] += int(pt) + int(ct)
         stats["total_cost_before"] += float(old_cost or 0.0)
+
+        # If this row was already imported from Hermes in an earlier backfill run, mark its uid used!
+        if req_id_str.startswith("hermes-"):
+            parts = req_id_str.split("-", 2)
+            if len(parts) == 3:
+                used_hermes.add(f"{parts[1]}:{parts[2]}")
+
+        new_status = int(status_code or 0)
+        new_err = err_txt
+        if new_status == 499 and err_txt == "Client aborted stream (499)" and (int(pt or 0) > 0 or int(ct or 0) > 0):
+            new_status = 200
+            new_err = None
+            stats["false_499_repaired"] += 1
 
         new_prov, new_mod = recover_route_identity(inc_mod, res_prov, res_mod, req_body, cfg)
         route_changed = (new_prov != res_prov) or (new_mod != res_mod)
@@ -339,21 +488,24 @@ def run_historical_backfill(
         new_pt = int(pt or 0)
         new_ct = int(ct or 0)
         new_cached = int(cached or 0)
+        new_cw = 0
         new_reas = int(reas or 0)
         new_est = int(est_flag or 0)
         new_exc = resp_exc
 
-        is_billable_status = (200 <= status_code < 300) or status_code == 499
+        is_billable_status = (200 <= new_status < 300) or new_status == 499
+        is_truncated_5k_est = (new_est == 1 and req_body is not None and len(req_body) == 5000 and new_pt < 5000)
 
-        if is_billable_status and (new_pt <= 0 or new_ct <= 0 or not new_exc or new_cached <= 0):
+        if is_billable_status:
             ep = _parse_ts_utc(ts_str)
             leaf_mod = (new_mod or inc_mod).split("/")[-1].lower()
+            inc_low = inc_mod.lower().strip()
             matched_h = None
 
-            # 1. Correlate against Hermes assistant turns (stream-start -> stream-end window)
-            if ep is not None and h_ts:
-                max_win = max(12.0, min(180.0, (float(lat_ms or 0) / 1000.0) + 75.0))
-                lo = bisect.bisect_left(h_ts, ep - 2.5)
+            # 1. Match against Hermes assistant turn (1-to-1 greedy assignment so we never double-import!)
+            if ep is not None and h_ts and not req_id_str.startswith("hermes-"):
+                max_win = max(15.0, min(180.0, (float(lat_ms or 0) / 1000.0) + 85.0))
+                lo = bisect.bisect_left(h_ts, ep - 3.0)
                 hi = bisect.bisect_right(h_ts, ep + max_win)
                 best_score = -1e9
                 for idx in range(lo, hi):
@@ -361,22 +513,26 @@ def run_historical_backfill(
                     if cand["uid"] in used_hermes:
                         continue
                     dt = cand["ts"] - ep
-                    # Prefer positive dt (assistant stored after stream open) and matching model family
-                    score = -abs(dt) * 0.5
+                    score = -abs(dt) * 0.45
                     if dt >= -0.5:
                         score += 10.0
                     c_leaf = cand["model"].split("/")[-1]
-                    if leaf_mod and c_leaf and (leaf_mod in cand["model"] or c_leaf in leaf_mod):
-                        score += 35.0
+                    if (leaf_mod and c_leaf and (leaf_mod in cand["model"] or c_leaf in leaf_mod)) or (
+                        inc_low and inc_low == cand["model"]
+                    ):
+                        score += 38.0
                     if score > best_score:
                         best_score = score
                         matched_h = cand
-                # Require either model match or very tight <=6s timestamp proximity
                 if matched_h is not None and best_score < 4.0:
                     matched_h = None
 
             if matched_h is not None:
                 used_hermes.add(matched_h["uid"])
+                if (new_pt <= 0 or (is_truncated_5k_est and matched_h["pt"] > new_pt * 1.5)) and matched_h["has_exact_pt"]:
+                    new_pt = matched_h["pt"]
+                    new_est = 1
+                    stats["truncated_prompts_upgraded"] += 1
                 if new_ct <= 0 and matched_h["ct"] > 0:
                     new_ct = matched_h["ct"]
                     new_est = 1
@@ -386,9 +542,13 @@ def run_historical_backfill(
                 if not new_exc and matched_h["excerpt"]:
                     new_exc = matched_h["excerpt"]
                     stats["excerpts_recovered"] += 1
+                if new_cached <= 0 and new_pt > 0 and matched_h["cache_ratio"] > 0:
+                    new_cached = int(round(new_pt * matched_h["cache_ratio"]))
+                    stats["cached_rows_recovered"] += 1
+                new_cw = matched_h["cw"]
 
             # 2. Correlate against rumotouchy.db usage_logs for googleLMAO dispatches
-            if ep is not None and (new_prov == "googleLMAO" or "googlelmao" in inc_mod.lower()) and (new_pt <= 0 or new_ct <= 0):
+            if ep is not None and (new_prov == "googleLMAO" or "googlelmao" in inc_mod.lower()) and (new_pt <= 0 or new_ct <= 0 or is_truncated_5k_est):
                 best_rt = None
                 for dsec in range(-2, 75):
                     for cand_rt in rt_by_sec.get(int(ep) + dsec, ()):
@@ -402,7 +562,7 @@ def run_historical_backfill(
                 if best_rt is not None:
                     used_rt.add(best_rt["id"])
                     tot_rt = best_rt["tokens"]
-                    if new_pt <= 0 and new_ct > 0 and tot_rt > new_ct:
+                    if (new_pt <= 0 or (is_truncated_5k_est and tot_rt > new_pt * 1.5)) and new_ct > 0 and tot_rt > new_ct:
                         new_pt = tot_rt - new_ct
                         stats["tokens_recovered_rumotouchy"] += 1
                     elif new_ct <= 0 and new_pt > 0 and tot_rt > new_pt:
@@ -414,7 +574,7 @@ def run_historical_backfill(
                             new_pt = body_pt
                             new_ct = tot_rt - body_pt
                         else:
-                            new_pt = max(1, int(tot_rt * 0.88))
+                            new_pt = max(1, int(tot_rt * 0.92))
                             new_ct = max(1, tot_rt - new_pt)
                         new_est = 1
                         stats["tokens_recovered_rumotouchy"] += 1
@@ -433,10 +593,6 @@ def run_historical_backfill(
                     new_ct = est_ct
                     new_est = 1
 
-            if new_cached <= 0 and new_pt > 0 and matched_h is not None and matched_h["cache_ratio"] > 0:
-                new_cached = int(round(new_pt * matched_h["cache_ratio"]))
-                stats["cached_rows_recovered"] = stats.get("cached_rows_recovered", 0) + 1
-
         # 4. Dynamic Cross-Provider OpenRouter Cost Valuation
         new_cost = float(old_cost or 0.0)
         if is_billable_status and (new_pt > 0 or new_ct > 0):
@@ -447,6 +603,7 @@ def run_historical_backfill(
                     new_pt,
                     new_ct,
                     new_cached,
+                    new_cw,
                 )
 
         if abs(new_cost - float(old_cost or 0.0)) > 1e-8:
@@ -457,6 +614,8 @@ def run_historical_backfill(
 
         if (
             route_changed
+            or new_status != status_code
+            or new_err != err_txt
             or new_pt != pt
             or new_ct != ct
             or new_cached != cached
@@ -468,6 +627,8 @@ def run_historical_backfill(
             updates.append((
                 new_prov,
                 new_mod,
+                new_status,
+                new_err,
                 new_pt,
                 new_ct,
                 new_cached,
@@ -478,7 +639,6 @@ def run_historical_backfill(
                 rid,
             ))
 
-    # Commit in WAL-friendly batches so concurrent readers/writers never block
     for start in range(0, len(updates), batch_size):
         chunk = updates[start : start + batch_size]
         with conn:
@@ -487,6 +647,8 @@ def run_historical_backfill(
                 UPDATE requests
                    SET resolved_provider = ?,
                        resolved_model = ?,
+                       status_code = ?,
+                       error = ?,
                        prompt_tokens = ?,
                        completion_tokens = ?,
                        cached_tokens = ?,
@@ -498,6 +660,71 @@ def run_historical_backfill(
                 """,
                 chunk,
             )
+
+    # 5. Import pre-v10 `:8100` / `:8787` Hermes turns that were silently dropped on GeneratorExit
+    inserts: list[tuple[Any, ...]] = []
+    tiers_cfg = (cfg or {}).get("tiers") or {}
+    if import_missing_hermes_turns:
+        for h in h_recs:
+            if not h["via_fllmingo"]:
+                continue
+            if h["uid"] in used_hermes or h["req_id"] in existing_req_ids:
+                continue
+            inc_m = h["model_raw"] or "standard"
+            prov, mod = recover_route_identity(inc_m, "", "", None, cfg)
+            tier_name = inc_m if inc_m in tiers_cfg else "passthrough"
+            ts_formatted = datetime.fromtimestamp(h["ts"], tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            h_cost = pricing.compute_cost(
+                prov or "openrouter",
+                mod or inc_m,
+                h["pt"],
+                h["ct"],
+                h["cached"],
+                h["cw"],
+            )
+            snap_msgs = [{"role": h["prev_role"], "content": h["prev_txt"]}] if h["prev_txt"] else []
+            snap_json = json.dumps({
+                "model": inc_m,
+                "stream": True,
+                "recovered_from": "hermes_state_db",
+                "messages": snap_msgs,
+            })
+            inserts.append((
+                ts_formatted,
+                h["req_id"],
+                inc_m,
+                prov,
+                mod,
+                tier_name,
+                200,
+                0,
+                h["pt"],
+                h["ct"],
+                h["cached"],
+                h["reas"],
+                0 if h["has_exact_pt"] else 1,
+                round(h_cost, 6),
+                snap_json,
+                h["excerpt"],
+            ))
+            stats["total_tokens_after"] += h["pt"] + h["ct"]
+            stats["total_cost_after"] += h_cost
+
+        for start in range(0, len(inserts), batch_size):
+            chunk = inserts[start : start + batch_size]
+            with conn:
+                conn.executemany(
+                    """
+                    INSERT INTO requests (
+                        timestamp, request_id, incoming_model, resolved_provider, resolved_model,
+                        tier, status_code, latency_ms, prompt_tokens, completion_tokens,
+                        cached_tokens, reasoning_tokens, tokens_estimated, cost,
+                        request_body, response_excerpt
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    chunk,
+                )
+        stats["missing_hermes_turns_imported"] = len(inserts)
 
     conn.close()
     stats["rows_modified"] = len(updates)

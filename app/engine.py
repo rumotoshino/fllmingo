@@ -332,11 +332,16 @@ async def _forward_to_provider(
                         msg = choices[0].get("message", {})
                         content = msg.get("content") or ""
                         parsed = parse_full_response_text(content, has_tools=True)
-                        choices[0]["message"] = {
+                        new_msg = {
                             "role": "assistant",
                             "content": parsed.get("content") or None,
                             "tool_calls": parsed.get("tool_calls") or None,
                         }
+                        if msg.get("reasoning_content"):
+                            new_msg["reasoning_content"] = msg["reasoning_content"]
+                        if msg.get("reasoning"):
+                            new_msg["reasoning"] = msg["reasoning"]
+                        choices[0]["message"] = new_msg
                         if not choices[0]["message"]["content"]:
                             choices[0]["message"].pop("content")
                         choices[0]["finish_reason"] = parsed.get("finish_reason", "stop")
@@ -469,6 +474,19 @@ class _ToolShimStreamAdapter:
                     if not choices:
                         continue
                     delta = choices[0].get("delta") or {}
+                    r_delta = delta.get("reasoning_content") or delta.get("reasoning")
+                    if r_delta:
+                        r_chunk = {
+                            "choices": [{
+                                "index": 0,
+                                "delta": {
+                                    "reasoning_content": r_delta,
+                                    "reasoning": r_delta,
+                                },
+                                "finish_reason": None,
+                            }]
+                        }
+                        yield f"data: {json.dumps(r_chunk)}\n\n".encode("utf-8")
                     content = delta.get("content") or ""
 
                     if content:
@@ -692,14 +710,25 @@ async def _meter_and_yield_success(
         midstream_err_code: int = 502
         buffer = ""
         completed_normally = False
+        seen_terminal_event = False
+        logged_in_finally = False
 
         def _inspect_sse_block(block: str):
             nonlocal collected_pt, collected_ct, collected_cached, collected_cache_write, collected_reasoning
-            nonlocal ttft_ms, midstream_err_msg, midstream_err_code
+            nonlocal ttft_ms, midstream_err_msg, midstream_err_code, seen_terminal_event
             for raw_line in block.split("\n"):
+                stripped_line = raw_line.strip()
+                if stripped_line == "data: [DONE]" or stripped_line == "data:[DONE]":
+                    seen_terminal_event = True
+                    continue
                 evt = _parse_sse_data_json(raw_line)
                 if not evt:
                     continue
+                if evt.get("type") in ("message_stop", "response.completed"):
+                    seen_terminal_event = True
+                elif evt.get("type") == "message_delta" and isinstance(evt.get("delta"), dict) and evt["delta"].get("stop_reason"):
+                    seen_terminal_event = True
+
                 if "error" in evt and evt["error"]:
                     err_obj = evt["error"]
                     if isinstance(err_obj, dict):
@@ -724,19 +753,51 @@ async def _meter_and_yield_success(
                 if reas > 0:
                     collected_reasoning = reas
 
+                # Handle Anthropic / Responses API top-level delta events too
+                ev_type = evt.get("type") or ""
+                if ev_type == "response.output_text.delta" and isinstance(evt.get("delta"), str) and evt["delta"]:
+                    if ttft_ms is None:
+                        ttft_ms = int((time.monotonic() - start_time) * 1000)
+                    acc_content.append(evt["delta"])
+                elif ev_type == "content_block_delta" and isinstance(evt.get("delta"), dict):
+                    ad = evt["delta"]
+                    if ad.get("text"):
+                        if ttft_ms is None:
+                            ttft_ms = int((time.monotonic() - start_time) * 1000)
+                        acc_content.append(str(ad["text"]))
+                    elif ad.get("thinking"):
+                        if ttft_ms is None:
+                            ttft_ms = int((time.monotonic() - start_time) * 1000)
+                        acc_reasoning.append(str(ad["thinking"]))
+                    elif ad.get("partial_json"):
+                        slot = acc_tools.setdefault(int(evt.get("index") or 0), {"name": "tool", "arguments": ""})
+                        slot["arguments"] += str(ad["partial_json"])
+
                 choices = evt.get("choices")
                 if isinstance(choices, list) and choices and isinstance(choices[0], dict):
-                    delta = choices[0].get("delta") or {}
+                    c0 = choices[0]
+                    if c0.get("finish_reason"):
+                        seen_terminal_event = True
+                    delta = c0.get("delta") if isinstance(c0.get("delta"), dict) else (
+                        c0.get("message") if isinstance(c0.get("message"), dict) else {}
+                    )
                     if isinstance(delta, dict):
                         c_piece = delta.get("content")
                         r_piece = delta.get("reasoning_content") or delta.get("reasoning")
                         t_list = delta.get("tool_calls")
-                        if (c_piece or r_piece or t_list) and ttft_ms is None:
+                        fn_legacy = delta.get("function_call")
+                        if (c_piece or r_piece or t_list or fn_legacy) and ttft_ms is None:
                             ttft_ms = int((time.monotonic() - start_time) * 1000)
                         if isinstance(c_piece, str) and c_piece:
                             acc_content.append(c_piece)
                         if isinstance(r_piece, str) and r_piece:
                             acc_reasoning.append(r_piece)
+                        if isinstance(fn_legacy, dict):
+                            slot = acc_tools.setdefault(0, {"name": "", "arguments": ""})
+                            if fn_legacy.get("name"):
+                                slot["name"] += str(fn_legacy["name"])
+                            if fn_legacy.get("arguments"):
+                                slot["arguments"] += str(fn_legacy["arguments"])
                         if isinstance(t_list, list):
                             for tc in t_list:
                                 if not isinstance(tc, dict):
@@ -770,11 +831,62 @@ async def _meter_and_yield_success(
                 if buffer.strip():
                     _inspect_sse_block(buffer)
                     buffer = ""
-                # Gate G6: Client disconnected / aborted mid-stream -> log partial tokens as 499!
                 joined_c = "".join(acc_content)
                 joined_r = "".join(acc_reasoning)
                 t_list_built = [{"function": v} for _, v in sorted(acc_tools.items())]
-                if joined_c or joined_r or t_list_built or collected_ct > 0:
+                has_any_out = bool(joined_c or joined_r or t_list_built or collected_ct > 0)
+
+                if seen_terminal_event:
+                    # Downstream client closed socket immediately after receiving `data: [DONE]` or
+                    # `finish_reason` while `yield ("chunk", ...)` was suspended. That is a 100%
+                    # completed 200 OK stream — NOT a 499 client abort!
+                    logged_in_finally = True
+                    await db.update_provider_health(prov_name, success=True, count_request=True)
+                    est_flag = False
+                    if collected_pt <= 0:
+                        collected_pt = tokenizer.estimate_request_tokens(incoming_payload)
+                        est_flag = True
+                    if collected_ct <= 0 and has_any_out:
+                        collected_ct = tokenizer.estimate_completion_tokens(joined_c, joined_r, t_list_built)
+                        est_flag = True
+                    exc_parts: list[str] = []
+                    if joined_c.strip():
+                        exc_parts.append(joined_c.strip())
+                    for tc in t_list_built[:4]:
+                        fn = tc["function"]
+                        exc_parts.append(f"[tool_call: {fn['name']}({fn['arguments'][:220]})]")
+                    if not exc_parts and joined_r.strip():
+                        exc_parts.append(f"[thinking] {joined_r.strip()}")
+                    exc_str = "\n".join(exc_parts)[:1800] if exc_parts else None
+                    done_lat = int((time.monotonic() - start_time) * 1000)
+                    done_cost = pricing.compute_cost(
+                        prov_name, model_name, collected_pt, collected_ct, collected_cached, collected_cache_write
+                    )
+                    await db.log_request(
+                        request_id=request_id,
+                        incoming_model=incoming_model,
+                        resolved_provider=prov_name,
+                        resolved_model=model_name,
+                        tier=tier_name,
+                        status_code=200,
+                        latency_ms=done_lat,
+                        ttft_ms=ttft_ms if ttft_ms is not None else header_latency_ms,
+                        prompt_tokens=collected_pt,
+                        completion_tokens=collected_ct,
+                        cached_tokens=collected_cached,
+                        reasoning_tokens=collected_reasoning,
+                        tokens_estimated=est_flag,
+                        cost=done_cost,
+                        request_body=req_snapshot,
+                        response_excerpt=exc_str,
+                        retried=retried,
+                        stripped_params=",".join(strip_log) if strip_log else None,
+                        api_key_prefix=api_key_prefix,
+                        attempt_trace=trace_json,
+                    )
+                elif has_any_out:
+                    # Gate G6: Genuine mid-generation client abort before finish_reason / [DONE] -> 499
+                    logged_in_finally = True
                     est_flag = False
                     if collected_pt <= 0:
                         collected_pt = tokenizer.estimate_request_tokens(incoming_payload)
@@ -786,7 +898,15 @@ async def _meter_and_yield_success(
                     abort_cost = pricing.compute_cost(
                         prov_name, model_name, collected_pt, collected_ct, collected_cached, collected_cache_write
                     )
-                    excerpt = (joined_c or (f"[thinking] {joined_r}" if joined_r else "[tool_calls]"))[:1800]
+                    exc_parts = []
+                    if joined_c.strip():
+                        exc_parts.append(joined_c.strip())
+                    for tc in t_list_built[:4]:
+                        fn = tc["function"]
+                        exc_parts.append(f"[tool_call: {fn['name']}({fn['arguments'][:220]})]")
+                    if not exc_parts and joined_r.strip():
+                        exc_parts.append(f"[thinking] {joined_r.strip()}")
+                    excerpt = "\n".join(exc_parts)[:1800] if exc_parts else None
                     await db.log_request(
                         request_id=request_id,
                         incoming_model=incoming_model,
@@ -810,6 +930,9 @@ async def _meter_and_yield_success(
                         api_key_prefix=api_key_prefix,
                         attempt_trace=trace_json,
                     )
+
+        if logged_in_finally:
+            return
 
         total_latency_ms = int((time.monotonic() - start_time) * 1000)
         joined_content = "".join(acc_content)

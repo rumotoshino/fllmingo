@@ -527,6 +527,11 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
             logger.info(f"Normalizing reasoning_effort {_re!r} → {_norm!r}")
             body["reasoning_effort"] = _norm
 
+    # Ensure default max_tokens ceiling (128k = 131,072) for Morph / Kimi K3 when omitted
+    if "morph" in _model or "kimi" in _model:
+        if not body.get("max_tokens") and not body.get("max_completion_tokens"):
+            body["max_tokens"] = 131072
+            logger.info(f"Injected default max_tokens=131072 for {_model}")
     # Strip empty tool_calls from assistant messages — DeepSeek and other
     # strict upstreams reject messages[N].tool_calls=[] with HTTP 400.
     from .sanitizer import strip_empty_tool_calls
@@ -538,14 +543,18 @@ async def chat_completions(request: Request, _=Depends(verify_auth)):
 
     if is_stream:
         async def stream_generator():
+            sent_done = False
             try:
                 async for event_type, data in route_request(body, _http_client, incoming_user_agent=req_ua, api_key_prefix=key_prefix):
                     # Broadcast to WebSocket subscribers
                     await _broadcast_ws(event_type, data)
                     if event_type == "chunk":
+                        if "[DONE]" in data:
+                            sent_done = True
                         yield data
                     elif event_type == "done":
-                        yield "data: [DONE]\n\n"
+                        if not sent_done:
+                            yield "data: [DONE]\n\n"
                     elif event_type == "error":
                         yield f"data: {json.dumps({'error': data})}\n\n"
             except Exception as stream_err:
@@ -646,10 +655,14 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
         cc_body["tool_choice"] = body["tool_choice"]
 
     # max_output_tokens → max_tokens
+    _res_model = (cc_body.get("model") or "").lower()
     if "max_output_tokens" in body:
         cc_body["max_tokens"] = body["max_output_tokens"]
     elif "max_tokens" in body:
         cc_body["max_tokens"] = body["max_tokens"]
+    elif any(k in _res_model for k in ("morph", "kimi")):
+        cc_body["max_tokens"] = 131072
+        logger.info(f"Injected default max_tokens=131072 for {_res_model}")
 
     for k in ("temperature", "top_p", "stop"):
         if k in body:
@@ -730,14 +743,16 @@ async def responses_api(request: Request, _=Depends(verify_auth)):
 
     if is_stream:
         async def stream_generator():
+            sent_done = False
             async for event_type, data in route_request(cc_body, _http_client, incoming_user_agent=req_ua, api_key_prefix=key_prefix):
                 await _broadcast_ws(event_type, data)
                 if event_type == "chunk":
-                    # Translate chat-completion chunk to Responses chunk shape
-                    # (minimal: just forward as-is since Hermes can handle both)
+                    if "[DONE]" in data:
+                        sent_done = True
                     yield data
                 elif event_type == "done":
-                    yield "data: [DONE]\n\n"
+                    if not sent_done:
+                        yield "data: [DONE]\n\n"
                 elif event_type == "error":
                     yield f"data: {json.dumps({'error': data})}\n\n"
 

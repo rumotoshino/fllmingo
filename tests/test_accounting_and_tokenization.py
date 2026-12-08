@@ -646,7 +646,7 @@ def test_historical_backfill_recovers_routes_tokens_cache_and_costs(tmp_path):
     summary = backfill.run_historical_backfill(r_db, hermes_state_dbs=[h_db], rumotouchy_db_path=None)
     assert summary["models_recovered"] == 1
     assert summary["tokens_recovered_hermes"] == 1
-    assert summary["tokens_recovered_bpe_body"] == 1
+    assert summary["truncated_prompts_upgraded"] == 1
     assert summary["cached_rows_recovered"] == 1
 
     rc = sqlite3.connect(r_db)
@@ -656,8 +656,152 @@ def test_historical_backfill_recovers_routes_tokens_cache_and_costs(tmp_path):
     rc.close()
     assert row[0] == "googleLMAO"
     assert row[1] == "claude-opus-5.5"
-    assert row[2] > 500
+    assert row[2] == 10000
     assert row[3] == 250
-    assert row[4] == round(row[2] * 0.8)
+    assert row[4] == 8000
     assert row[5] > 0.0
     assert "Recovered assistant reply" in row[6]
+
+
+@pytest.mark.asyncio
+async def test_stream_client_close_after_done_logs_200_not_499_while_midstream_abort_logs_499(tmp_path, monkeypatch):
+    """When downstream closes socket right after receiving `data: [DONE]`, must log 200 OK (never 499!)."""
+    import sqlite3
+    test_db = tmp_path / "router_done.db"
+    monkeypatch.setattr(db, "_DB_PATH", test_db)
+    monkeypatch.setattr(db, "_DB", None)
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(
+        "providers:\n  googleLMAO:\n    endpoint: http://127.0.0.1:9111/v1\n    api_key: test\n",
+        encoding="utf-8",
+    )
+    cfg_mod.load_config(cfg_file)
+    await db.init_db()
+
+    class _FakeByteStream(httpx.AsyncByteStream):
+        def __init__(self, chunks: list[bytes]):
+            self._chunks = chunks
+
+        async def __aiter__(self):
+            for ch in self._chunks:
+                yield ch
+
+    # Case 1: Final chunk contains finish_reason + usage + data: [DONE], and client breaks immediately!
+    resp_done = httpx.Response(200, stream=_FakeByteStream([
+        b'data: {"choices":[{"index":0,"delta":{"content":"Hello Rumo!"}}]}\n\n',
+        b'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":42000,"completion_tokens":18}}\n\ndata: [DONE]\n\n',
+    ]))
+    gen1 = engine._meter_and_yield_success(
+        response=resp_done,
+        is_stream=True,
+        start_time=0.0,
+        header_latency_ms=80,
+        request_id="req-done-200",
+        incoming_model="googleLMAO/gemini-4-carbon",
+        prov_name="googleLMAO",
+        model_name="gemini-4-carbon",
+        tier_name="passthrough",
+        incoming_payload={"model": "googleLMAO/gemini-4-carbon", "messages": [{"role": "user", "content": "hi"}]},
+        retried=False,
+        strip_log=[],
+        api_key_prefix="llm-test",
+        attempted=[],
+    )
+    async for ev_type, chunk_txt in gen1:
+        if ev_type == "chunk" and "[DONE]" in chunk_txt:
+            # Client closes socket immediately upon seeing data: [DONE] BEFORE generator exits loop!
+            break
+    await gen1.aclose()
+
+    # Case 2: Client closes socket mid-sentence BEFORE finish_reason or [DONE] -> true 499!
+    resp_abort = httpx.Response(200, stream=_FakeByteStream([
+        b'data: {"choices":[{"index":0,"delta":{"content":"Partial sentence cut off"}}]}\n\n',
+        b'data: {"choices":[{"index":0,"delta":{"content":" never reached"}}]}\n\n',
+    ]))
+    gen2 = engine._meter_and_yield_success(
+        response=resp_abort,
+        is_stream=True,
+        start_time=0.0,
+        header_latency_ms=80,
+        request_id="req-abort-499",
+        incoming_model="googleLMAO/gemini-4-carbon",
+        prov_name="googleLMAO",
+        model_name="gemini-4-carbon",
+        tier_name="passthrough",
+        incoming_payload={"model": "googleLMAO/gemini-4-carbon", "messages": [{"role": "user", "content": "hi"}]},
+        retried=False,
+        strip_log=[],
+        api_key_prefix="llm-test",
+        attempted=[],
+    )
+    async for ev_type, _ in gen2:
+        if ev_type == "chunk":
+            break
+    await gen2.aclose()
+
+    c = sqlite3.connect(test_db)
+    r1 = c.execute("SELECT status_code, prompt_tokens, completion_tokens, error, response_excerpt FROM requests WHERE request_id='req-done-200'").fetchone()
+    r2 = c.execute("SELECT status_code, prompt_tokens, completion_tokens, error FROM requests WHERE request_id='req-abort-499'").fetchone()
+    c.close()
+    assert r1 == (200, 42000, 18, None, "Hello Rumo!")
+    assert r2[0] == 499 and r2[1] > 0 and r2[2] > 0 and "499" in r2[3]
+
+
+def test_backfill_repairs_false_499_and_idempotently_imports_dropped_hermes_turns(tmp_path):
+    import sqlite3
+    from app import backfill
+
+    h_db = tmp_path / "state.db"
+    hc = sqlite3.connect(h_db)
+    hc.executescript("""
+        CREATE TABLE sessions (id TEXT PRIMARY KEY, model TEXT, billing_base_url TEXT);
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT,
+            tool_calls TEXT, reasoning TEXT, reasoning_content TEXT,
+            timestamp REAL, token_count INTEGER
+        );
+        CREATE TABLE session_model_usage (
+            session_id TEXT, model TEXT, billing_base_url TEXT,
+            input_tokens INTEGER, output_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER
+        );
+    """)
+    hc.execute("INSERT INTO sessions VALUES ('sessA', 'googleLMAO/gemini-4-carbon', 'http://localhost:8100/v1')")
+    hc.execute("INSERT INTO session_model_usage VALUES ('sessA', 'googleLMAO/gemini-4-carbon', 'http://localhost:8100/v1', 200000, 1000, 100000, 0)")
+    hc.execute("INSERT INTO messages VALUES (10, 'sessA', 'user', 'Fix tokens please', '', '', '', 1796644800.0, NULL)")
+    hc.execute("INSERT INTO messages VALUES (11, 'sessA', 'assistant', 'Turn 1 matched', '', '', '', 1796644810.0, 400)")
+    hc.execute("INSERT INTO messages VALUES (12, 'sessA', 'user', 'And dropped turn?', '', '', '', 1796644900.0, NULL)")
+    hc.execute("INSERT INTO messages VALUES (13, 'sessA', 'assistant', 'Turn 2 was dropped by pre-v10 GeneratorExit!', '', '', '', 1796644915.0, 600)")
+    hc.commit()
+    hc.close()
+
+    r_db = tmp_path / "router.db"
+    rc = sqlite3.connect(r_db)
+    rc.executescript(db.SCHEMA)
+    for col_name, col_def in db._MIGRATION_COLUMNS:
+        try:
+            rc.execute(f"ALTER TABLE requests ADD COLUMN {col_name} {col_def}")
+        except sqlite3.OperationalError:
+            pass
+    # Turn 1 exists in router.db as a false 499! Turn 2 is completely missing from router.db!
+    rc.execute(
+        """INSERT INTO requests (timestamp, request_id, incoming_model, resolved_provider, resolved_model, status_code, latency_ms, prompt_tokens, completion_tokens, error)
+           VALUES ('2026-12-07 12:00:05', 'live-req-1', 'googleLMAO/gemini-4-carbon', 'googleLMAO', 'gemini-4-carbon', 499, 5000, 100000, 400, 'Client aborted stream (499)')"""
+    )
+    rc.commit()
+    rc.close()
+
+    s1 = backfill.run_historical_backfill(r_db, hermes_state_dbs=[h_db], rumotouchy_db_path=None)
+    assert s1["false_499_repaired"] == 1
+    assert s1["missing_hermes_turns_imported"] == 1
+
+    # Running a second time MUST be 100% idempotent (0 new imports, 0 duplicate rows!)
+    s2 = backfill.run_historical_backfill(r_db, hermes_state_dbs=[h_db], rumotouchy_db_path=None)
+    assert s2["missing_hermes_turns_imported"] == 0
+
+    rc = sqlite3.connect(r_db)
+    all_rows = rc.execute("SELECT request_id, status_code, prompt_tokens, completion_tokens, cached_tokens, error FROM requests ORDER BY id ASC").fetchall()
+    rc.close()
+    assert len(all_rows) == 2
+    assert all_rows[0][1] == 200 and all_rows[0][5] is None
+    assert all_rows[1][0].startswith("hermes-") and all_rows[1][1] == 200 and all_rows[1][2] > 150000 and all_rows[1][3] == 600

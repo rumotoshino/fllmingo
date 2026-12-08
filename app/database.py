@@ -140,6 +140,9 @@ async def get_db() -> aiosqlite.Connection:
         await _DB.execute(
             "CREATE INDEX IF NOT EXISTS idx_requests_key_ts ON requests(api_key_prefix, timestamp)"
         )
+        await _DB.execute(
+            "CREATE INDEX IF NOT EXISTS idx_requests_req_id ON requests(request_id)"
+        )
         await _DB.commit()
     return _DB
 
@@ -215,7 +218,7 @@ async def get_recent_requests(limit: int = 50) -> list[dict[str, Any]]:
     conn = await get_db()
     conn.row_factory = aiosqlite.Row
     cursor = await conn.execute(
-        f"SELECT {_SUMMARY_COLS} FROM requests ORDER BY id DESC LIMIT ?", (limit,)
+        f"SELECT {_SUMMARY_COLS} FROM requests ORDER BY timestamp DESC, id DESC LIMIT ?", (limit,)
     )
     rows = await cursor.fetchall()
     return [dict(r) for r in rows]
@@ -292,7 +295,7 @@ async def query_requests(
     total = int(srow[0] or 0)
 
     list_cur = await conn.execute(
-        f"SELECT {_SUMMARY_COLS} FROM requests WHERE {where_sql} ORDER BY id DESC LIMIT ? OFFSET ?",
+        f"SELECT {_SUMMARY_COLS} FROM requests WHERE {where_sql} ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
         [*params, safe_limit, safe_offset],
     )
     items = [dict(r) for r in await list_cur.fetchall()]
@@ -824,7 +827,7 @@ async def get_latency_stats(period: str = "7d") -> dict[str, Any]:
               AND resolved_provider != ''
               AND status_code >= 200 AND status_code < 300
               AND latency_ms > 0
-            ORDER BY id DESC
+            ORDER BY timestamp DESC, id DESC
             LIMIT 25000""",
         args,
     )
@@ -858,7 +861,7 @@ async def export_logs(days: int = 7) -> list[dict[str, Any]]:
     conn = await get_db()
     conn.row_factory = aiosqlite.Row
     cursor = await conn.execute(
-        f"SELECT {_SUMMARY_COLS} FROM requests WHERE timestamp >= datetime('now', ?) ORDER BY id DESC",
+        f"SELECT {_SUMMARY_COLS} FROM requests WHERE timestamp >= datetime('now', ?) ORDER BY timestamp DESC, id DESC",
         (f"-{int(days)} days",),
     )
     rows = await cursor.fetchall()
