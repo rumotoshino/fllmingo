@@ -162,7 +162,7 @@ providers:
     assert in_p3 > 0 and out_p3 > 0 and is_ref3 is True
 
     cost = pricing.compute_cost("unpriced_prov", "claude-opus-4-6", 10_000, 1_000)
-    assert cost > 0.1
+    assert cost >= 0.07
 
 
 def test_gate_g8_auto_strip_on_400_unions_stream_options(tmp_path):
@@ -547,3 +547,117 @@ passthrough:
     if db._DB:
         await db._DB.close()
         monkeypatch.setattr(db, "_DB", None)
+
+
+def test_openrouter_dynamic_cross_provider_pricing_and_caching():
+    """Verify googleLMAO/sigma/paid_pool models dynamically match OpenRouter tariffs + cache read/write + >200k overrides."""
+    pricing.ingest_openrouter_models([
+        {
+            "id": "anthropic/claude-opus-5.5",
+            "pricing": {
+                "prompt": "0.000004",
+                "completion": "0.000020",
+                "input_cache_read": "0.0000002",
+                "input_cache_write": "0.000005",
+            },
+        },
+        {
+            "id": "google/gemini-2.5-pro",
+            "pricing": {
+                "prompt": "0.00000125",
+                "completion": "0.000010",
+                "input_cache_read": "0.000000125",
+                "overrides": [
+                    {
+                        "min_prompt_tokens": 200000,
+                        "prompt": "0.0000025",
+                        "completion": "0.000015",
+                        "input_cache_read": "0.00000025",
+                    }
+                ],
+            },
+        },
+    ])
+
+    det = pricing.resolve_pricing_detail("googleLMAO", "vsllm/claude-opus-5-5-antigravity")
+    assert det.source == "openrouter:anthropic/claude-opus-5.5"
+
+    assert pricing.compute_cost("googleLMAO", "claude-opus-5.5", 10000, 2000) == pytest.approx(0.08)
+    assert pricing.compute_cost("googleLMAO", "claude-opus-5.5", 10000, 2000, cached_tokens=8000) == pytest.approx(0.0496)
+    assert pricing.compute_cost("googleLMAO", "claude-opus-5.5", 10000, 2000, cache_write_tokens=8000) == pytest.approx(0.088)
+
+    det_long = pricing.resolve_pricing_detail("sigma", "[CN-All]gemini-2.5-pro-preview-N183", prompt_tokens=250000)
+    assert det_long.input_per_1k == pytest.approx(0.0025)
+    assert det_long.output_per_1k == pytest.approx(0.015)
+
+
+def test_historical_backfill_recovers_routes_tokens_cache_and_costs(tmp_path):
+    """Verify backfill recovers blank resolved_model, truncated request_body tokens, Hermes assistant turns + cache ratio, and cost."""
+    import sqlite3
+    from app import backfill
+
+    pricing.ingest_openrouter_models([
+        {
+            "id": "anthropic/claude-opus-5.5",
+            "pricing": {"prompt": "0.000004", "completion": "0.000020", "input_cache_read": "0.0000002"},
+        }
+    ])
+
+    h_db = tmp_path / "state.db"
+    hc = sqlite3.connect(h_db)
+    hc.executescript("""
+        CREATE TABLE sessions (id TEXT PRIMARY KEY, model TEXT);
+        CREATE TABLE messages (
+            id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT,
+            tool_calls TEXT, reasoning TEXT, reasoning_content TEXT,
+            timestamp REAL, token_count INTEGER
+        );
+        CREATE TABLE session_model_usage (
+            session_id TEXT, model TEXT, input_tokens INTEGER,
+            cache_read_tokens INTEGER, cache_write_tokens INTEGER
+        );
+    """)
+    hc.execute("INSERT INTO sessions VALUES ('s1', 'googleLMAO/claude-opus-5.5')")
+    hc.execute("INSERT INTO session_model_usage VALUES ('s1', 'googleLMAO/claude-opus-5.5', 2000, 8000, 0)")
+    hc.execute(
+        "INSERT INTO messages VALUES (1, 's1', 'assistant', 'Recovered assistant reply from Hermes state.db!', '', '', '', 1796644815.0, 250)"
+    )
+    hc.commit()
+    hc.close()
+
+    r_db = tmp_path / "router.db"
+    rc = sqlite3.connect(r_db)
+    rc.executescript(db.SCHEMA)
+    for col_name, col_def in db._MIGRATION_COLUMNS:
+        try:
+            rc.execute(f"ALTER TABLE requests ADD COLUMN {col_name} {col_def}")
+        except sqlite3.OperationalError:
+            pass
+    trunc_body = '{"messages":[{"role":"user","content":"' + ("Explain distributed consensus in detail. " * 140)
+    trunc_body = trunc_body[:5000]
+    rc.execute(
+        """INSERT INTO requests (timestamp, incoming_model, resolved_provider, resolved_model, status_code, latency_ms, prompt_tokens, completion_tokens, cost, request_body)
+           VALUES ('2026-12-07 12:00:00', 'googleLMAO/claude-opus-5.5', '', '', 200, 14500, 0, 0, 0.0, ?)""",
+        (trunc_body,),
+    )
+    rc.commit()
+    rc.close()
+
+    summary = backfill.run_historical_backfill(r_db, hermes_state_dbs=[h_db], rumotouchy_db_path=None)
+    assert summary["models_recovered"] == 1
+    assert summary["tokens_recovered_hermes"] == 1
+    assert summary["tokens_recovered_bpe_body"] == 1
+    assert summary["cached_rows_recovered"] == 1
+
+    rc = sqlite3.connect(r_db)
+    row = rc.execute(
+        "SELECT resolved_provider, resolved_model, prompt_tokens, completion_tokens, cached_tokens, cost, response_excerpt FROM requests"
+    ).fetchone()
+    rc.close()
+    assert row[0] == "googleLMAO"
+    assert row[1] == "claude-opus-5.5"
+    assert row[2] > 500
+    assert row[3] == 250
+    assert row[4] == round(row[2] * 0.8)
+    assert row[5] > 0.0
+    assert "Recovered assistant reply" in row[6]

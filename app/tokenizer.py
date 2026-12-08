@@ -176,12 +176,14 @@ def extract_usage_universal(obj: Any) -> tuple[int, int, int, int]:
         cached = int(gm.get("cachedContentTokenCount") or 0)
         return (pt, cand + thought, cached, thought)
 
-    # 2. Locate usage dict across root, message, choices[0], choices[0].delta, x_groq
+    # 2. Locate usage dict across root, message, response (Responses API), choices[0], choices[0].delta, x_groq
     usage: dict[str, Any] | None = None
     if isinstance(obj.get("usage"), dict) and obj["usage"]:
         usage = obj["usage"]
     elif isinstance(obj.get("message"), dict) and isinstance(obj["message"].get("usage"), dict):
         usage = obj["message"]["usage"]
+    elif isinstance(obj.get("response"), dict) and isinstance(obj["response"].get("usage"), dict):
+        usage = obj["response"]["usage"]
     elif isinstance(obj.get("x_groq"), dict) and isinstance(obj["x_groq"].get("usage"), dict):
         usage = obj["x_groq"]["usage"]
     else:
@@ -220,6 +222,43 @@ def extract_usage_universal(obj: Any) -> tuple[int, int, int, int]:
     reasoning = int((c_det.get("reasoning_tokens") if isinstance(c_det, dict) else 0) or usage.get("reasoning_tokens") or 0)
 
     return (max(0, pt), max(0, ct), max(0, cached), max(0, reasoning))
+
+
+def extract_cache_write_tokens(data: dict[str, Any]) -> int:
+    """Extract prompt cache creation / write tokens (Anthropic & OpenAI extended details)."""
+    if not isinstance(data, dict):
+        return 0
+    usage: dict[str, Any] | None = None
+    if isinstance(data.get("usage"), dict):
+        usage = data["usage"]
+    elif isinstance(data.get("message"), dict) and isinstance(data["message"].get("usage"), dict):
+        usage = data["message"]["usage"]
+    elif isinstance(data.get("response"), dict) and isinstance(data["response"].get("usage"), dict):
+        usage = data["response"]["usage"]
+    elif isinstance(data.get("x_groq"), dict) and isinstance(data["x_groq"].get("usage"), dict):
+        usage = data["x_groq"]["usage"]
+    else:
+        choices = data.get("choices")
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            c0 = choices[0]
+            if isinstance(c0.get("usage"), dict):
+                usage = c0["usage"]
+            elif isinstance(c0.get("delta"), dict) and isinstance(c0["delta"].get("usage"), dict):
+                usage = c0["delta"]["usage"]
+    if not usage:
+        return 0
+    p_det = usage.get("prompt_tokens_details") or usage.get("input_tokens_details") or {}
+    cw = (
+        usage.get("cache_creation_input_tokens")
+        or (p_det.get("cache_creation_tokens") if isinstance(p_det, dict) else 0)
+        or (p_det.get("cache_write_tokens") if isinstance(p_det, dict) else 0)
+        or usage.get("cache_write_tokens")
+        or 0
+    )
+    try:
+        return max(0, int(cw))
+    except (TypeError, ValueError):
+        return 0
 
 
 def extract_completion_excerpt(data: dict[str, Any], max_chars: int = 1600) -> str | None:

@@ -228,3 +228,19 @@ async def test_health_probe_and_raw_config_never_clobber_secrets_and_dashboard_n
     assert "no-store" in dash_resp.headers.get("cache-control", "").lower()
     body_html = dash_resp.body.decode("utf-8")
     assert re.search(r"style\.css\?v=[^\"']+-\d+", body_html)
+
+
+def test_flamingo_crest_and_searchable_playground_combobox():
+    """Verify the theme-paired Flamingo vector crest and searchable/scrollable Playground combobox."""
+    svg_raw = (STATIC / "flamingo.svg").read_text(encoding="utf-8")
+    html_raw = (STATIC / "index.html").read_text(encoding="utf-8")
+    js_raw = (STATIC / "app.js").read_text(encoding="utf-8")
+    css_raw = (STATIC / "style.css").read_text(encoding="utf-8")
+
+    assert "#e99174" in svg_raw and "#d4a853" in svg_raw, "flamingo.svg must use theme-paired gold/coral vector plume"
+    assert "#e99174" in html_raw, "index.html #sprite-crest must render the solid vector flamingo emblem"
+    for req_id in ("pgModelCombobox", "pgModelDropdown", "pgComboList", "pgComboSourcePills"):
+        assert f'id="{req_id}"' in html_raw, f"Missing searchable combobox element #{req_id}"
+    assert ".pg-combo-list" in css_raw and "overflow-y: scroll" in css_raw
+    for fn in ("openPgModelDropdown", "renderPgModelDropdown", "selectPgModelTarget"):
+        assert f"function {fn}(" in js_raw

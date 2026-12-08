@@ -507,6 +507,28 @@ function initGlobalDelegation() {
             return;
         }
 
+        // Close Playground model combobox popover when clicking outside it
+        const pgCombo = document.getElementById('pgModelCombobox');
+        const pgDrop = document.getElementById('pgModelDropdown');
+        if (pgDrop && pgDrop.style.display !== 'none' && pgCombo && !pgCombo.contains(e.target)) {
+            pgDrop.style.display = 'none';
+        }
+
+        const pgFilterBtn = e.target.closest('[data-pg-filter]');
+        if (pgFilterBtn) {
+            e.stopPropagation();
+            _pgSourceFilter = pgFilterBtn.dataset.pgFilter || 'all';
+            renderPgModelDropdown();
+            return;
+        }
+
+        const pgOptBtn = e.target.closest('[data-pg-opt]');
+        if (pgOptBtn) {
+            e.stopPropagation();
+            selectPgModelTarget(pgOptBtn.dataset.pgOpt);
+            return;
+        }
+
         const cmdkBtn = e.target.closest('[data-cmdk-idx]');
         if (cmdkBtn) {
             _executeCmdkIndex(Number(cmdkBtn.dataset.cmdkIdx));
@@ -1014,7 +1036,7 @@ async function loadStatus() {
             }
         }
 
-        // DB Diagnostics in Settings -> General
+        // DB & Dynamic Pricing Diagnostics
         if (data.db) {
             const jEl = document.getElementById('diagJournal');
             const sEl = document.getElementById('diagDbSize');
@@ -1023,6 +1045,13 @@ async function loadStatus() {
             if (sEl) sEl.textContent = `${data.db.size_mb} MB`;
             if (rEl) rEl.textContent = formatNumber(data.db.total_requests || 0);
         }
+        if (data.pricing) {
+            const cnt = Number(data.pricing.synced_models || 0);
+            const pDiag = document.getElementById('diagPricingSync');
+            const cSub = document.getElementById('kpiCostSub');
+            if (pDiag) pDiag.textContent = cnt > 0 ? `OpenRouter (${cnt} models)` : 'Reference Fallback';
+            if (cSub && cnt > 0) cSub.textContent = `OpenRouter dynamic (${cnt} tariffs + cache)`;
+        }
 
         renderRouterXpWidgets();
     } catch (e) {
@@ -1030,13 +1059,27 @@ async function loadStatus() {
     }
 }
 
+async function refreshOpenRouterTariffs() {
+    try {
+        uiToast('Syncing live tariffs from OpenRouter...');
+        const st = await api('/api/pricing/refresh', { method: 'POST' });
+        uiToast(`Synced ${st.synced_models || 0} OpenRouter model tariffs`);
+        loadStatus();
+    } catch (e) {
+        uiToast(`OpenRouter sync failed: ${e.message}`, 'error');
+    }
+}
+
 async function loadTimeseries() {
     try {
-        const tsPeriod = overviewPeriod === 'all' ? '30d' : overviewPeriod;
-        const data = await api(`/api/stats/timeseries?period=${encodeURIComponent(tsPeriod)}`);
+        const data = await api(`/api/stats/timeseries?period=${encodeURIComponent(overviewPeriod)}`);
         _lastTimeseries = data;
         const sub = document.getElementById('chartGranularitySub');
-        if (sub) sub.textContent = data.granularity === 'hour' ? '24 hourly buckets (UTC)' : `${data.buckets?.length || 0} daily buckets`;
+        if (sub) {
+            if (data.granularity === 'hour') sub.textContent = `${data.buckets?.length || 24} hourly buckets (UTC)`;
+            else if (data.granularity === 'month') sub.textContent = `${data.buckets?.length || 0} monthly buckets`;
+            else sub.textContent = `${data.buckets?.length || 0} daily buckets`;
+        }
         renderTimeseriesSVG(data);
     } catch (e) {
         console.error('Timeseries load failed:', e);
@@ -1365,6 +1408,14 @@ function _renderDrawerContents(d) {
     }
     convEl.innerHTML = cards.join('');
 
+    const rates = d.pricing_rates || {};
+    const rateSummary = (rates.input_per_1m != null && rates.output_per_1m != null)
+        ? `$${rates.input_per_1m} / $${rates.output_per_1m} per 1M${rates.cache_read_per_1m != null ? ' · cache $' + rates.cache_read_per_1m + '/1M' : ''}`
+        : '';
+    const tariffLine = d.pricing_source
+        ? `${d.pricing_source}${rateSummary ? ' (' + rateSummary + ')' : ''}`
+        : '-';
+
     // 2. Telemetry & Trace Pane
     let traceHtml = `<dl class="trace-kv-grid">
         <dt>Request UUID</dt><dd>${escapeHtml(d.request_id || '-')}</dd>
@@ -1374,6 +1425,7 @@ function _renderDrawerContents(d) {
         <dt>API Key Prefix</dt><dd>${escapeHtml(d.api_key_prefix || 'master / open')}</dd>
         <dt>Token Accounting</dt><dd>${formatNumber(pt)} prompt + ${formatNumber(ct)} completion (${d.tokens_estimated ? 'BPE estimated' : 'upstream exact'})</dd>
         <dt>Cached / Reasoning</dt><dd>${formatNumber(d.cached_tokens || 0)} cached · ${formatNumber(d.reasoning_tokens || 0)} reasoning</dd>
+        <dt>Pricing Tariff</dt><dd>${escapeHtml(tariffLine)}</dd>
         <dt>Middleware Transforms</dt><dd>${escapeHtml(d.stripped_params || 'none')}</dd>
     </dl>`;
 
@@ -1909,6 +1961,8 @@ async function showAddModelModal(tierName) {
     document.getElementById('addModelTierName').textContent = tierName;
     const customInput = document.getElementById('addModelCustom');
     if (customInput) customInput.value = '';
+    const filterInput = document.getElementById('addModelFilter');
+    if (filterInput) filterInput.value = '';
     if (!catalogData.length) {
         try { catalogData = await api('/api/catalog'); } catch (_) {}
     }
@@ -1924,11 +1978,15 @@ async function showAddModelModal(tierName) {
 
 function filterModelsByProvider() {
     const prov = document.getElementById('addModelProvider').value;
+    const q = (document.getElementById('addModelFilter')?.value || '').trim().toLowerCase();
     const select = document.getElementById('addModelSelect');
     if (!prov) { select.innerHTML = '<option value="">Select provider first</option>'; return; }
-    const models = catalogData.filter(m => m.provider === prov);
-    select.innerHTML = '<option value="">Select model</option>' +
-        models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}${m.in_tier ? ' *' : ''}</option>`).join('');
+    const models = catalogData.filter(m => m.provider === prov && (!q || String(m.id).toLowerCase().includes(q)));
+    if (!models.length) {
+        select.innerHTML = '<option value="">No models match filter</option>';
+        return;
+    }
+    select.innerHTML = models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.id)}${m.in_tier ? ' *' : ''}</option>`).join('');
 }
 
 async function addModelToTier() {
@@ -2085,52 +2143,234 @@ async function deleteAlias(name) {
     }
 }
 
-// --- Model Playground Studio ---
+// --- Model Playground Studio & Searchable Scrollable Combobox ---
+let _pgAllItems = [];
+let _pgFilteredOptions = [];
+let _pgHighlightIdx = -1;
+let _pgSourceFilter = 'all';
+let _pgSearchTyping = false;
+
 async function populatePlaygroundTargets(preselect = '') {
     const sel = document.getElementById('pgModelSelect');
-    if (!sel) return;
+    const inp = document.getElementById('pgCustomModel');
+    const hint = document.getElementById('pgModelCountHint');
     try {
         const [tiers, aliases] = await Promise.all([api('/api/tiers'), api('/api/aliases')]);
-        _tiersCache = tiers;
-        _aliasesCache = aliases;
+        _tiersCache = tiers || {};
+        _aliasesCache = aliases || [];
         if (!catalogData.length) {
             try { catalogData = await api('/api/catalog'); } catch (_) {}
         }
 
-        const groups = [];
-        const tierNames = Object.keys(tiers || {});
-        if (tierNames.length) {
-            groups.push(`<optgroup label="Routing Combos">${tierNames.map(t => `<option value="${escapeHtml(t)}">${escapeHtml(t)} (${escapeHtml(tiers[t].strategy || 'fallback')})</option>`).join('')}</optgroup>`);
+        const items = [];
+        const tierNames = Object.keys(_tiersCache);
+        for (const t of tierNames) {
+            items.push({
+                value: t,
+                label: t,
+                tag: `combo · ${_tiersCache[t].strategy || 'fallback'}`,
+                group: 'Routing Combos',
+                source: 'combos',
+            });
         }
-        if (aliases.length) {
-            groups.push(`<optgroup label="Direct Aliases">${aliases.map(a => `<option value="${escapeHtml(a.name)}">${escapeHtml(a.name)} -> ${escapeHtml(a.provider)}/${escapeHtml(a.model)}</option>`).join('')}</optgroup>`);
+        for (const a of _aliasesCache) {
+            items.push({
+                value: a.name,
+                label: a.name,
+                tag: `${a.provider}/${a.model}`,
+                group: 'Direct Aliases',
+                source: 'aliases',
+            });
         }
-        if (catalogData.length) {
-            const topCat = catalogData.slice(0, 120);
-            groups.push(`<optgroup label="Passthrough Models">${topCat.map(m => {
-                const full = `${m.provider}/${m.id}`;
-                return `<option value="${escapeHtml(full)}">${escapeHtml(full)}</option>`;
-            }).join('')}</optgroup>`);
+        const sortedCat = [...(catalogData || [])].sort((a, b) =>
+            `${a.provider}/${a.id}`.localeCompare(`${b.provider}/${b.id}`)
+        );
+        for (const m of sortedCat) {
+            const full = `${m.provider}/${m.id}`;
+            items.push({
+                value: full,
+                label: full,
+                tag: m.provider,
+                group: 'Passthrough Models',
+                source: `prov:${m.provider}`,
+            });
         }
-        const prev = preselect || sel.value || tierNames[0] || '';
-        sel.innerHTML = groups.join('') || '<option value="">No models configured</option>';
-        if (prev) {
-            const hasOpt = Array.from(sel.options).some(o => o.value === prev);
-            if (hasOpt) {
-                sel.value = prev;
-                document.getElementById('pgCustomModel').value = '';
-            } else {
-                document.getElementById('pgCustomModel').value = prev;
-            }
+        _pgAllItems = items;
+        if (hint) hint.textContent = `(${items.length} available)`;
+
+        // Keep hidden <select id="pgModelSelect"> populated for backwards compatibility
+        if (sel) {
+            sel.innerHTML = items.slice(0, 250).map(it =>
+                `<option value="${escapeHtml(it.value)}">${escapeHtml(it.label)}</option>`
+            ).join('') || '<option value="">No models configured</option>';
         }
+
+        const chosen = preselect || (inp?.value || '').trim() || sel?.value || tierNames[0] || (items[0]?.value || '');
+        if (inp && chosen) inp.value = chosen;
+        if (sel && chosen) sel.value = chosen;
+        _pgSearchTyping = false;
+        renderPgModelDropdown();
     } catch (e) {
         console.error('Playground targets load failed:', e);
     }
 }
 
+function openPgModelDropdown() {
+    const drop = document.getElementById('pgModelDropdown');
+    if (!drop) return;
+    _pgSearchTyping = false;
+    _pgHighlightIdx = -1;
+    drop.style.display = 'flex';
+    renderPgModelDropdown();
+}
+
+function closePgModelDropdown() {
+    const drop = document.getElementById('pgModelDropdown');
+    if (drop) drop.style.display = 'none';
+}
+
+function togglePgModelDropdown(e) {
+    if (e) e.stopPropagation();
+    const drop = document.getElementById('pgModelDropdown');
+    if (!drop) return;
+    if (drop.style.display !== 'none') {
+        closePgModelDropdown();
+    } else {
+        openPgModelDropdown();
+        document.getElementById('pgCustomModel')?.focus();
+    }
+}
+
+function clearPgModelInput(e) {
+    if (e) e.stopPropagation();
+    const inp = document.getElementById('pgCustomModel');
+    if (inp) {
+        inp.value = '';
+        inp.focus();
+    }
+    _pgSearchTyping = true;
+    _pgSourceFilter = 'all';
+    const drop = document.getElementById('pgModelDropdown');
+    if (drop) drop.style.display = 'flex';
+    renderPgModelDropdown();
+}
+
+function onPgModelSearchInput() {
+    _pgSearchTyping = true;
+    _pgHighlightIdx = 0;
+    const drop = document.getElementById('pgModelDropdown');
+    if (drop) drop.style.display = 'flex';
+    renderPgModelDropdown();
+}
+
+function selectPgModelTarget(val) {
+    const inp = document.getElementById('pgCustomModel');
+    const sel = document.getElementById('pgModelSelect');
+    if (inp) inp.value = val;
+    if (sel) sel.value = val;
+    _pgSearchTyping = false;
+    closePgModelDropdown();
+}
+
+function onPgModelInputKeydown(e) {
+    const drop = document.getElementById('pgModelDropdown');
+    const isOpen = drop && drop.style.display !== 'none';
+    if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (!isOpen) { openPgModelDropdown(); return; }
+        if (_pgFilteredOptions.length) {
+            _pgHighlightIdx = (_pgHighlightIdx + 1) % _pgFilteredOptions.length;
+            renderPgModelDropdown(true);
+        }
+    } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!isOpen) { openPgModelDropdown(); return; }
+        if (_pgFilteredOptions.length) {
+            _pgHighlightIdx = (_pgHighlightIdx - 1 + _pgFilteredOptions.length) % _pgFilteredOptions.length;
+            renderPgModelDropdown(true);
+        }
+    } else if (e.key === 'Enter' && isOpen) {
+        e.preventDefault();
+        if (_pgHighlightIdx >= 0 && _pgFilteredOptions[_pgHighlightIdx]) {
+            selectPgModelTarget(_pgFilteredOptions[_pgHighlightIdx].value);
+        } else {
+            closePgModelDropdown();
+        }
+    } else if (e.key === 'Escape' && isOpen) {
+        e.stopPropagation();
+        closePgModelDropdown();
+    }
+}
+
+function renderPgModelDropdown(scrollActive = false) {
+    const pillsEl = document.getElementById('pgComboSourcePills');
+    const listEl = document.getElementById('pgComboList');
+    if (!pillsEl || !listEl) return;
+
+    const providers = [...new Set((catalogData || []).map(m => m.provider))].sort();
+    const pills = [
+        { id: 'all', label: 'All' },
+        { id: 'combos', label: 'Combos' },
+        { id: 'aliases', label: 'Aliases' },
+        ...providers.map(p => ({ id: `prov:${p}`, label: p })),
+    ];
+    pillsEl.innerHTML = pills.map(p =>
+        `<button type="button" class="pg-filter-pill ${_pgSourceFilter === p.id ? 'active' : ''}" data-pg-filter="${escapeHtml(p.id)}">${escapeHtml(p.label)}</button>`
+    ).join('');
+
+    const rawQ = _pgSearchTyping ? (document.getElementById('pgCustomModel')?.value || '').trim().toLowerCase() : '';
+    const tokens = rawQ ? rawQ.split(/\s+/).filter(Boolean) : [];
+    const currentVal = (document.getElementById('pgCustomModel')?.value || '').trim();
+
+    let matches = _pgAllItems.filter(it => {
+        if (_pgSourceFilter !== 'all' && it.source !== _pgSourceFilter) return false;
+        if (!tokens.length) return true;
+        const hay = `${it.label} ${it.tag}`.toLowerCase();
+        return tokens.every(tk => hay.includes(tk));
+    });
+
+    const totalMatched = matches.length;
+    const capped = matches.slice(0, 350);
+    _pgFilteredOptions = capped;
+
+    if (!capped.length) {
+        listEl.innerHTML = currentVal
+            ? `<button type="button" class="pg-combo-opt active" data-pg-opt="${escapeHtml(currentVal)}">
+                   <span class="pg-combo-opt-main">Use custom ID: ${escapeHtml(currentVal)}</span>
+                   <span class="pg-combo-opt-tag">custom</span>
+               </button>`
+            : '<div class="muted" style="padding:10px;font-size:12px">No matching models</div>';
+        return;
+    }
+
+    let html = '';
+    let lastGroup = '';
+    capped.forEach((it, idx) => {
+        if (it.group !== lastGroup) {
+            lastGroup = it.group;
+            html += `<div class="pg-combo-group-head">${escapeHtml(it.group)}</div>`;
+        }
+        const isHi = idx === _pgHighlightIdx || (!_pgSearchTyping && it.value === currentVal);
+        html += `<button type="button" class="pg-combo-opt ${isHi ? 'active' : ''}" data-pg-opt="${escapeHtml(it.value)}" data-pg-idx="${idx}">
+            <span class="pg-combo-opt-main" title="${escapeHtml(it.label)}">${escapeHtml(it.label)}</span>
+            <span class="pg-combo-opt-tag">${escapeHtml(it.tag)}</span>
+        </button>`;
+    });
+    if (totalMatched > capped.length) {
+        html += `<div class="muted" style="padding:8px 10px;font-size:11px">Showing ${capped.length} of ${totalMatched} matches - type more characters to narrow</div>`;
+    }
+    listEl.innerHTML = html;
+
+    if (scrollActive && _pgHighlightIdx >= 0) {
+        const activeNode = listEl.querySelector(`[data-pg-idx="${_pgHighlightIdx}"]`);
+        if (activeNode) activeNode.scrollIntoView({ block: 'nearest' });
+    }
+}
+
 function onPgModelSelectChange() {
-    const custom = document.getElementById('pgCustomModel');
-    if (custom) custom.value = '';
+    const sel = document.getElementById('pgModelSelect');
+    const inp = document.getElementById('pgCustomModel');
+    if (sel && inp && sel.value) inp.value = sel.value;
 }
 
 function openTargetInPlayground(targetModel, promptText = '') {

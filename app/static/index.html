@@ -18,12 +18,25 @@
 </head>
 <body>
 
-<!-- Clean Architectural Vector Sprite Sheet (1.65px stroke) -->
-<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+<!-- Clean Architectural Vector Sprite Sheet (position:absolute 0x0 so SVG defs/symbols always paint in Chromium) -->
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true">
     <defs>
-        <symbol id="sprite-crest" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="18" height="18" rx="4"></rect>
-            <path d="M8 12h2.5l1.5-4 2 8 1.5-4H17"></path>
+        <symbol id="sprite-crest" viewBox="0 0 32 32" fill="none">
+            <!-- Theme-paired rounded medallion frame -->
+            <rect x="1.5" y="1.5" width="29" height="29" rx="7.5" fill="#15161c" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.72"></rect>
+            <!-- Poised standing leg + figure-4 bent flamingo leg connected into body -->
+            <path d="M13.2 19.5V27.4M14.8 19.5L18.0 23.0L11.6 23.6M9.6 27.4H17.6" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"></path>
+            <!-- Full continuous S-curve neck + head + lush teardrop body silhouette -->
+            <path d="M16.8 16.4C20.6 15.0 22.0 11.4 19.5 8.8C18.4 7.7 18.7 5.6 20.6 5.4C22.2 5.2 23.2 6.3 23.1 7.7C23.0 8.9 21.8 9.4 21.3 10.1C20.9 10.7 23.2 13.6 19.6 17.6" stroke="#e99174" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"></path>
+            <circle cx="20.8" cy="6.9" r="2.55" fill="#e99174"></circle>
+            <!-- Plumed body & tapered tail feathers -->
+            <path d="M5.2 19.2C6.2 14.4 11.4 12.8 16.4 14.6C18.8 15.5 20.1 17.2 20.0 19.0C17.2 20.8 9.2 20.8 5.2 19.2Z" fill="#e99174"></path>
+            <!-- Burnished gold folded wing accent -->
+            <path d="M8.0 17.6C10.6 15.3 15.0 15.3 17.8 17.5C15.1 19.1 10.5 19.1 8.0 17.6Z" fill="currentColor"></path>
+            <!-- Signature downward-hooked two-tone flamingo beak -->
+            <path d="M22.8 6.2C25.0 6.4 26.5 7.8 26.3 10.3L24.4 9.8C24.5 8.5 23.8 7.8 22.5 7.6Z" fill="#f5efe4"></path>
+            <path d="M24.5 8.5C25.8 8.9 26.4 9.7 26.2 11.0L24.3 10.1Z" fill="#0c0d10"></path>
+            <circle cx="21.4" cy="6.6" r="0.58" fill="#0c0d10"></circle>
         </symbol>
         <symbol id="sprite-status" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
             <rect x="3" y="3" width="8" height="8" rx="1.5"></rect>
@@ -686,8 +699,12 @@
                             </select>
                         </div>
                         <div class="form-row">
+                            <label for="addModelFilter">Filter Catalog Models</label>
+                            <input type="text" id="addModelFilter" class="term-input full" placeholder="Type to filter provider models (e.g. opus, gemini, glm)..." oninput="filterModelsByProvider()">
+                        </div>
+                        <div class="form-row">
                             <label for="addModelSelect">Catalog Model</label>
-                            <select id="addModelSelect" class="term-select">
+                            <select id="addModelSelect" class="term-select" size="6" style="height:auto;max-height:170px;overflow-y:auto">
                                 <option value="">Select provider first</option>
                             </select>
                         </div>
@@ -915,15 +932,20 @@
                 <aside class="panel pg-config">
                     <div class="panel-header"><span class="panel-title-serif">Route Parameters</span></div>
                     <div class="panel-pad">
-                        <div class="form-row">
-                            <label for="pgModelSelect">Target Combo / Model</label>
-                            <select id="pgModelSelect" class="term-select full" onchange="onPgModelSelectChange()">
+                        <div class="form-row pg-combobox-row" id="pgModelCombobox">
+                            <label for="pgCustomModel">Target Combo / Model <span class="muted" id="pgModelCountHint"></span></label>
+                            <div class="pg-combo-input-wrap">
+                                <input type="text" id="pgCustomModel" class="term-input full pg-combo-input" placeholder="Search or type combo, alias, or provider/model..." autocomplete="off" spellcheck="false" onfocus="openPgModelDropdown()" oninput="onPgModelSearchInput()" onkeydown="onPgModelInputKeydown(event)">
+                                <button type="button" class="pg-combo-clear" id="pgComboClearBtn" onclick="clearPgModelInput(event)" title="Clear to browse all models" aria-label="Clear model filter">&times;</button>
+                                <button type="button" class="pg-combo-toggle" onclick="togglePgModelDropdown(event)" aria-label="Toggle model list">&#9662;</button>
+                            </div>
+                            <select id="pgModelSelect" class="term-select full" onchange="onPgModelSelectChange()" style="display:none">
                                 <option value="">Select target...</option>
                             </select>
-                        </div>
-                        <div class="form-row">
-                            <label for="pgCustomModel">Or Explicit Model ID</label>
-                            <input type="text" id="pgCustomModel" class="term-input full" placeholder="provider/model-id">
+                            <div class="pg-combo-popover" id="pgModelDropdown" style="display:none">
+                                <div class="pg-combo-filters" id="pgComboSourcePills"></div>
+                                <div class="pg-combo-list" id="pgComboList" role="listbox"></div>
+                            </div>
                         </div>
                         <div class="form-row">
                             <label for="pgSystemPrompt">System Prompt</label>
@@ -1053,9 +1075,13 @@
                                 <div class="panel-pad">
                                     <div class="diag-kv-list" id="dbDiagnosticsBox">
                                         <div class="diag-kv"><span>Gateway Engine</span><code id="sysInfoVersion">FLLMingo v10</code></div>
+                                        <div class="diag-kv"><span>Dynamic Tariffs</span><code id="diagPricingSync">OpenRouter Live</code></div>
                                         <div class="diag-kv"><span>SQLite Journal</span><code id="diagJournal">WAL</code></div>
                                         <div class="diag-kv"><span>Database Size</span><code id="diagDbSize">-- MB</code></div>
                                         <div class="diag-kv"><span>Logged Dispatches</span><code id="diagTotalRows">--</code></div>
+                                    </div>
+                                    <div class="form-actions" style="margin-top:12px">
+                                        <button type="button" class="term-btn-sm" onclick="refreshOpenRouterTariffs()">Sync OpenRouter Pricing</button>
                                     </div>
                                 </div>
                             </div>

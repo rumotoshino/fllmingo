@@ -109,6 +109,7 @@ async def lifespan(app: FastAPI):
     probe = asyncio.create_task(health_probe_loop())
     rate_sweeper = asyncio.create_task(_rate_bucket_sweeper())
     catalog_refresher = asyncio.create_task(catalog_refresh_loop())
+    pricing_refresher = asyncio.create_task(openrouter_pricing_loop())
 
     # Warm the catalog cache once at startup so /v1/models/{id} lookups don't
     # 404 on bare model names until a human opens the catalog tab in the UI.
@@ -129,6 +130,7 @@ async def lifespan(app: FastAPI):
     probe.cancel()
     rate_sweeper.cancel()
     catalog_refresher.cancel()
+    pricing_refresher.cancel()
     catalog_warmup.cancel()
     await _http_client.aclose()
 
@@ -1076,13 +1078,41 @@ async def api_status(period: str = "today"):
         }
         for tname, tcfg in (cfg.get("tiers") or {}).items()
     }
+    from . import pricing as _pricing
     return {
         "stats": stats,
         "providers": providers,
         "tiers": list(cfg.get("tiers", {}).keys()),
         "tiers_meta": tiers_meta,
         "db": db_diag,
+        "pricing": _pricing.get_openrouter_pricing_status(),
     }
+
+
+@app.get("/api/pricing/status")
+async def api_pricing_status():
+    """Return dynamic OpenRouter cross-provider pricing sync status."""
+    from . import pricing as _pricing
+    return _pricing.get_openrouter_pricing_status()
+
+
+@app.post("/api/pricing/refresh")
+async def api_pricing_refresh():
+    """Force-refresh dynamic pricing from OpenRouter's public /api/v1/models feed."""
+    from . import pricing as _pricing
+    return await _pricing.refresh_openrouter_pricing(_http_client)
+
+
+@app.post("/api/admin/backfill")
+async def api_admin_backfill(recompute_all_costs: bool = True):
+    """Reconcile historical routes, missing tokens, excerpts, and dynamic OpenRouter costs."""
+    from . import backfill as _backfill
+    return await asyncio.to_thread(
+        _backfill.run_historical_backfill,
+        db._DB_PATH,
+        cfg=get_config(),
+        recompute_all_costs=recompute_all_costs,
+    )
 
 
 @app.get("/api/stats/timeseries")
@@ -1122,11 +1152,23 @@ async def api_requests(
 
 @app.get("/api/requests/{req_id}")
 async def api_request_detail(req_id: int):
-    """Full request detail (payload inspector)."""
+    """Full request detail (payload inspector) enriched with resolved pricing tariff."""
+    from . import pricing as _pricing
     row = await db.get_request_by_id(req_id)
     if not row:
         raise HTTPException(404, "Request not found")
-    return row
+    prov = row.get("resolved_provider") or ""
+    mod = row.get("resolved_model") or row.get("incoming_model") or ""
+    tariff = _pricing.resolve_pricing_detail(prov, mod, prompt_tokens=int(row.get("prompt_tokens") or 0))
+    enriched = dict(row)
+    enriched["pricing_source"] = tariff.source
+    enriched["pricing_rates"] = {
+        "input_per_1m": round(tariff.input_per_1k * 1000.0, 4),
+        "output_per_1m": round(tariff.output_per_1k * 1000.0, 4),
+        "cache_read_per_1m": round(tariff.cache_read_per_1k * 1000.0, 4) if tariff.cache_read_per_1k is not None else None,
+        "cache_write_per_1m": round(tariff.cache_write_per_1k * 1000.0, 4) if tariff.cache_write_per_1k is not None else None,
+    }
+    return enriched
 
 
 @app.get("/api/config")
@@ -2483,6 +2525,24 @@ async def catalog_refresh_loop():
             raise
         except Exception as e:
             logger.warning(f"Catalog refresh loop error: {e}")
+
+
+async def openrouter_pricing_loop():
+    """Background task: sync dynamic cross-provider model pricing from OpenRouter every 6 hours."""
+    from . import pricing as _pricing
+    import time as _t
+
+    _pricing.load_openrouter_cache()
+    while True:
+        try:
+            st = _pricing.get_openrouter_pricing_status()
+            if not st["active"] or (_t.time() - st["updated_at"]) > 21600:
+                await _pricing.refresh_openrouter_pricing(_http_client)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(f"OpenRouter pricing sync failed (using cached/reference tariffs): {e}")
+        await asyncio.sleep(21600)
 
 
 

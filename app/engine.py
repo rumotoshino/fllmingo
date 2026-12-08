@@ -682,6 +682,7 @@ async def _meter_and_yield_success(
         collected_pt = 0
         collected_ct = 0
         collected_cached = 0
+        collected_cache_write = 0
         collected_reasoning = 0
         ttft_ms: int | None = None
         acc_content: list[str] = []
@@ -693,7 +694,7 @@ async def _meter_and_yield_success(
         completed_normally = False
 
         def _inspect_sse_block(block: str):
-            nonlocal collected_pt, collected_ct, collected_cached, collected_reasoning
+            nonlocal collected_pt, collected_ct, collected_cached, collected_cache_write, collected_reasoning
             nonlocal ttft_ms, midstream_err_msg, midstream_err_code
             for raw_line in block.split("\n"):
                 evt = _parse_sse_data_json(raw_line)
@@ -711,12 +712,15 @@ async def _meter_and_yield_success(
                     continue
 
                 pt, ct, cached, reas = tokenizer.extract_usage_universal(evt)
+                cw = tokenizer.extract_cache_write_tokens(evt)
                 if pt > 0:
                     collected_pt = pt
                 if ct > 0:
                     collected_ct = ct
                 if cached > 0:
                     collected_cached = cached
+                if cw > 0:
+                    collected_cache_write = cw
                 if reas > 0:
                     collected_reasoning = reas
 
@@ -779,7 +783,9 @@ async def _meter_and_yield_success(
                         collected_ct = tokenizer.estimate_completion_tokens(joined_c, joined_r, t_list_built)
                         est_flag = True
                     abort_lat = int((time.monotonic() - start_time) * 1000)
-                    abort_cost = pricing.compute_cost(prov_name, model_name, collected_pt, collected_ct, collected_cached)
+                    abort_cost = pricing.compute_cost(
+                        prov_name, model_name, collected_pt, collected_ct, collected_cached, collected_cache_write
+                    )
                     excerpt = (joined_c or (f"[thinking] {joined_r}" if joined_r else "[tool_calls]"))[:1800]
                     await db.log_request(
                         request_id=request_id,
@@ -855,7 +861,9 @@ async def _meter_and_yield_success(
             excerpt_parts.append(f"[thinking] {joined_reasoning.strip()}")
         excerpt_str = "\n".join(excerpt_parts)[:1800] if excerpt_parts else None
 
-        cost = pricing.compute_cost(prov_name, model_name, collected_pt, collected_ct, collected_cached)
+        cost = pricing.compute_cost(
+            prov_name, model_name, collected_pt, collected_ct, collected_cached, collected_cache_write
+        )
         final_ttft = ttft_ms if ttft_ms is not None else header_latency_ms
 
         row_id = await db.log_request(
@@ -913,6 +921,7 @@ async def _meter_and_yield_success(
 
         await db.update_provider_health(prov_name, success=True, count_request=True)
         pt, ct, cached, reas = tokenizer.extract_usage_universal(data)
+        cw = tokenizer.extract_cache_write_tokens(data)
         tokens_estimated = False
         if pt <= 0:
             pt = tokenizer.estimate_request_tokens(incoming_payload)
@@ -923,7 +932,7 @@ async def _meter_and_yield_success(
             tokens_estimated = True
 
         total_latency_ms = int((time.monotonic() - start_time) * 1000)
-        cost = pricing.compute_cost(prov_name, model_name, pt, ct, cached)
+        cost = pricing.compute_cost(prov_name, model_name, pt, ct, cached, cw)
 
         yield ("response", data)
 

@@ -248,8 +248,8 @@ kbd {
 .icon { width: 16px; height: 16px; display: block; flex-shrink: 0; }
 .icon-sm { width: 15px; height: 15px; display: block; flex-shrink: 0; }
 .icon-xs { width: 13px; height: 13px; display: inline-block; vertical-align: -2px; flex-shrink: 0; }
-.logo-crest { width: 21px; height: 21px; color: var(--green); flex-shrink: 0; }
-.login-crest { width: 34px; height: 34px; color: var(--green); flex-shrink: 0; }
+.logo-crest { width: 25px; height: 25px; color: var(--green); flex-shrink: 0; }
+.login-crest { width: 40px; height: 40px; color: var(--green); flex-shrink: 0; }
 
 /* --- BOOT VEIL --- */
 .boot-screen {
@@ -260,7 +260,7 @@ kbd {
   transition: opacity 200ms var(--ease-out);
 }
 .boot-screen.hidden { display: none; }
-.boot-crest { width: 38px; height: 38px; color: var(--green); }
+.boot-crest { width: 44px; height: 44px; color: var(--green); }
 .boot-text { font-family: var(--font-mono); font-size: 12px; color: var(--muted-light); }
 .boot-line { opacity: 0; transition: opacity 120ms ease; }
 .boot-line.show { opacity: 1; }
@@ -1180,14 +1180,133 @@ kbd {
 }
 .remove-btn:hover { background: var(--red-soft); border-color: var(--red); }
 
-/* --- MODEL PLAYGROUND --- */
+/* --- MODEL PLAYGROUND & SEARCHABLE MODEL COMBOBOX --- */
 .playground-shell {
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-columns: 316px minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
-.pg-config { margin-bottom: 0; }
+.pg-config { margin-bottom: 0; overflow: visible !important; position: relative; z-index: 35; }
+.pg-combobox-row { position: relative; }
+.pg-combo-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.pg-combo-input {
+  padding-right: 52px !important;
+  font-family: var(--font-mono) !important;
+  font-size: 12px !important;
+}
+.pg-combo-clear, .pg-combo-toggle {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px; height: 24px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: transparent;
+  border: none;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  border-radius: 4px;
+}
+.pg-combo-clear { right: 26px; font-size: 15px; }
+.pg-combo-toggle { right: 4px; font-size: 11px; }
+.pg-combo-clear:hover, .pg-combo-toggle:hover { color: var(--white); background: var(--bg-hover); }
+
+.pg-combo-popover {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  width: min(440px, calc(100vw - 36px));
+  background: var(--bg-panel);
+  border: 1px solid var(--border-glow);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-modal);
+  z-index: 450;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.pg-combo-filters {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-input);
+  flex-wrap: wrap;
+}
+.pg-filter-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 3px 8px;
+  border-radius: 99px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--muted-light);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.pg-filter-pill:hover { color: var(--white); border-color: var(--border-glow); }
+.pg-filter-pill.active {
+  background: var(--green-soft);
+  color: var(--green);
+  border-color: var(--green);
+  font-weight: 700;
+}
+.pg-combo-list {
+  max-height: 280px;
+  overflow-y: scroll;
+  overscroll-behavior: contain;
+  padding: 5px;
+}
+.pg-combo-list::-webkit-scrollbar { width: 8px; }
+.pg-combo-list::-webkit-scrollbar-track { background: var(--bg-input); }
+.pg-combo-list::-webkit-scrollbar-thumb { background: var(--green-dim); border-radius: 99px; border: 2px solid var(--bg-input); }
+.pg-combo-group-head {
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  padding: 7px 8px 3px;
+}
+.pg-combo-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  padding: 7px 9px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--white);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.pg-combo-opt:hover, .pg-combo-opt.active {
+  background: var(--green-soft);
+  color: var(--green);
+}
+.pg-combo-opt-main {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.pg-combo-opt-tag {
+  font-size: 10px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.pg-combo-opt:hover .pg-combo-opt-tag,
+.pg-combo-opt.active .pg-combo-opt-tag { color: var(--green); }
 .pg-workbench {
   margin-bottom: 0;
   display: flex; flex-direction: column;

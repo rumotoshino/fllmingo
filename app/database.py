@@ -372,7 +372,46 @@ async def get_timeseries_stats(period: str = "24h") -> dict[str, Any]:
     now = datetime.now(timezone.utc)
     p = (period or "24h").lower()
 
-    if p in ("24h", "today"):
+    if p == "today":
+        start_hour = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        hours_elapsed = max(1, int((now - start_hour).total_seconds() // 3600) + 1)
+        start_str = start_hour.strftime("%Y-%m-%d %H:%M:%S")
+        cur = await conn.execute(
+            """SELECT
+                   substr(timestamp, 1, 13) as bucket_key,
+                   COUNT(*),
+                   COALESCE(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END), 0),
+                   COALESCE(SUM(prompt_tokens), 0),
+                   COALESCE(SUM(completion_tokens), 0),
+                   COALESCE(SUM(cost), 0),
+                   COALESCE(AVG(CASE WHEN latency_ms > 0 THEN latency_ms END), 0)
+               FROM requests
+               WHERE timestamp >= ?
+               GROUP BY bucket_key""",
+            (start_str,),
+        )
+        by_key = {r[0]: r for r in await cur.fetchall()}
+        buckets = []
+        for i in range(hours_elapsed):
+            dt = start_hour + timedelta(hours=i)
+            bkey = dt.strftime("%Y-%m-%d %H")
+            r = by_key.get(bkey)
+            pt = int(r[3] or 0) if r else 0
+            ct = int(r[4] or 0) if r else 0
+            buckets.append({
+                "key": bkey,
+                "label": dt.strftime("%H:00"),
+                "requests": int(r[1] or 0) if r else 0,
+                "errors": int(r[2] or 0) if r else 0,
+                "prompt_tokens": pt,
+                "completion_tokens": ct,
+                "total_tokens": pt + ct,
+                "cost": round(float(r[5] or 0.0), 4) if r else 0.0,
+                "avg_latency_ms": int(round(float(r[6] or 0.0))) if r else 0,
+            })
+        return {"period": p, "granularity": "hour", "buckets": buckets}
+
+    if p == "24h":
         # 24 hourly buckets ending at current UTC hour
         start_hour = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=23)
         start_str = start_hour.strftime("%Y-%m-%d %H:%M:%S")
@@ -411,7 +450,42 @@ async def get_timeseries_stats(period: str = "24h") -> dict[str, Any]:
             })
         return {"period": p, "granularity": "hour", "buckets": buckets}
 
-    days = 30 if p in ("30d", "all") else 7
+    if p == "all":
+        cur = await conn.execute(
+            """SELECT
+                   substr(timestamp, 1, 7) as bucket_key,
+                   COUNT(*),
+                   COALESCE(SUM(CASE WHEN status_code >= 400 THEN 1 ELSE 0 END), 0),
+                   COALESCE(SUM(prompt_tokens), 0),
+                   COALESCE(SUM(completion_tokens), 0),
+                   COALESCE(SUM(cost), 0),
+                   COALESCE(AVG(CASE WHEN latency_ms > 0 THEN latency_ms END), 0)
+               FROM requests
+               WHERE timestamp != ''
+               GROUP BY bucket_key
+               ORDER BY bucket_key ASC"""
+        )
+        buckets = []
+        for r in await cur.fetchall():
+            bkey = str(r[0] or "")
+            if len(bkey) < 7:
+                continue
+            pt = int(r[3] or 0)
+            ct = int(r[4] or 0)
+            buckets.append({
+                "key": bkey,
+                "label": bkey,
+                "requests": int(r[1] or 0),
+                "errors": int(r[2] or 0),
+                "prompt_tokens": pt,
+                "completion_tokens": ct,
+                "total_tokens": pt + ct,
+                "cost": round(float(r[5] or 0.0), 4),
+                "avg_latency_ms": int(round(float(r[6] or 0.0))),
+            })
+        return {"period": p, "granularity": "month", "buckets": buckets}
+
+    days = 30 if p == "30d" else 7
     start_day = (now - timedelta(days=days - 1)).replace(hour=0, minute=0, second=0, microsecond=0)
     start_str = start_day.strftime("%Y-%m-%d %H:%M:%S")
     cur = await conn.execute(
